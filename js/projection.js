@@ -1177,7 +1177,11 @@
                 assignedLoop,
                 refLonRad,
                 uAnchor,
-                isAntarctica: usePolarCap
+                isAntarctica: usePolarCap,
+                minLon: minLonDeg,
+                maxLon: maxLonDeg,
+                minLat: minLatDeg,
+                maxLat: maxLatDeg
               };
               if (adm0) countryByCode[adm0] = meta;
               if (iso) countryByCode[iso] = meta;
@@ -1233,7 +1237,7 @@
         }
       }
 
-      function lookupCountryAt(lonDeg, latDeg) {
+      function lookupCountryAt(lonDeg, latDeg, maxSnapDeg = 0) {
         for (let i = 0; i < countrySpatial.length; i++) {
           const cs = countrySpatial[i];
           if (lonDeg < cs.minLon || lonDeg > cs.maxLon || latDeg < cs.minLat || latDeg > cs.maxLat) {
@@ -1244,6 +1248,39 @@
               return cs;
             }
           }
+        }
+        if (maxSnapDeg > 0) {
+          const cosLat = Math.max(0.15, Math.cos(latDeg * DEG2RAD));
+          const maxLonPad = maxSnapDeg / cosLat;
+          const maxSq = maxSnapDeg * maxSnapDeg;
+          let best = null;
+          let bestSq = maxSq;
+          for (let i = 0; i < countrySpatial.length; i++) {
+            const cs = countrySpatial[i];
+            if (
+              latDeg < cs.minLat - maxSnapDeg ||
+              latDeg > cs.maxLat + maxSnapDeg ||
+              (lonDeg < cs.minLon - maxLonPad && lonDeg + 360 < cs.minLon - maxLonPad) ||
+              (lonDeg > cs.maxLon + maxLonPad && lonDeg - 360 > cs.maxLon + maxLonPad)
+            ) {
+              continue;
+            }
+            for (let p = 0; p < cs.polygons.length; p++) {
+              const ring = cs.polygons[p][0];
+              for (let v = 0; v < ring.length; v++) {
+                let dl = Math.abs(lonDeg - ring[v][0]);
+                if (dl > 180) dl = 360 - dl;
+                const dx = dl * cosLat;
+                const dy = latDeg - ring[v][1];
+                const d2 = dx * dx + dy * dy;
+                if (d2 < bestSq) {
+                  bestSq = d2;
+                  best = cs;
+                }
+              }
+            }
+          }
+          if (best) return best;
         }
         return null;
       }
@@ -1402,8 +1439,23 @@
 
         const code = props.adm0_a3 || "";
         const admName = (props.adm0name || "").toLowerCase();
-        const spatialMatch = lookupCountryAt ? lookupCountryAt(lonDeg, latDeg) : null;
-        const cInfo = spatialMatch || (countryByCode && (countryByCode[code] || countryByCode[admName])) || null;
+        // Snap coastal/small-island cities to their actual local island cluster (within 1.5 deg)
+        // instead of falling back to a distant mainland (e.g. Fort-de-France -> mainland France).
+        const spatialMatch = lookupCountryAt ? lookupCountryAt(lonDeg, latDeg, 1.5) : null;
+        let cInfo = spatialMatch;
+        if (!cInfo && countryByCode) {
+          const codeMeta = countryByCode[code] || countryByCode[admName] || null;
+          if (
+            codeMeta &&
+            (codeMeta.isAntarctica ||
+              (lonDeg >= codeMeta.minLon - 3 &&
+                lonDeg <= codeMeta.maxLon + 3 &&
+                latDeg >= codeMeta.minLat - 3 &&
+                latDeg <= codeMeta.maxLat + 3))
+          ) {
+            cInfo = codeMeta;
+          }
+        }
 
         const [oblLonRad, oblLatRad] = worldToObliqueRad(lonDeg * DEG2RAD, latDeg * DEG2RAD);
         let xy, angle;
