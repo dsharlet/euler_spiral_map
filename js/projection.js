@@ -976,25 +976,33 @@
           } else {
             const baseK = nominalLoop(refLonRad, centroidLatRad);
             let bestK = baseK;
-            let bestArea = -1;
+            let bestScore = -Infinity;
+            const ringAreaUV = pts => {
+              if (pts.length < 3) return 0;
+              let a2 = 0;
+              for (let i = 0; i < pts.length; i++) {
+                const p0 = pts[i];
+                const p1 = pts[(i + 1) % pts.length];
+                a2 += p0[0] * p1[1] - p1[0] * p0[1];
+              }
+              return Math.abs(a2) * 0.5;
+            };
             for (let dk = -2; dk <= 2; dk++) {
               const k = baseK + dk;
               let inStripArea = 0;
+              let totalUVArea = 0;
               for (const poly of unwrappedPolys) {
                 const outerUV = poly[0].map(([lo, la]) => lonLatToUV(lo, la, k));
+                totalUVArea += ringAreaUV(outerUV);
                 const clipped = clipPolygonUV(outerUV, 1.0);
-                if (clipped.length >= 3) {
-                  let a2 = 0;
-                  for (let i = 0; i < clipped.length; i++) {
-                    const p0 = clipped[i];
-                    const p1 = clipped[(i + 1) % clipped.length];
-                    a2 += p0[0] * p1[1] - p1[0] * p0[1];
-                  }
-                  inStripArea += Math.abs(a2) * 0.5;
-                }
+                inStripArea += ringAreaUV(clipped);
               }
-              if (inStripArea > bestArea) {
-                bestArea = inStripArea;
+              const frac = totalUVArea > 1e-12 ? inStripArea / totalUVArea : 0;
+              // Small penalty proportional to |k| so near-50/50 boundary countries
+              // favor lower-distortion equatorial / outer loops (smaller |k|).
+              const score = frac > 0 ? frac - 0.15 * Math.abs(k) : -Infinity;
+              if (score > bestScore) {
+                bestScore = score;
                 bestK = k;
               }
             }
