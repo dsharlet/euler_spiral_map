@@ -464,6 +464,7 @@
     const cutoutPaths = [];
     for (let i = 0; i < cutouts.length; i++) {
       const c = cutouts[i];
+      if (!state.showAntarctica && c.countryName === "Antarctica") continue;
       const d = ringsToPathD(c.rings, mapPt, true);
       if (d) cutoutPaths.push({ d, countryName: c.countryName, fromLoop: c.fromLoop, onLoop: c.onLoop });
     }
