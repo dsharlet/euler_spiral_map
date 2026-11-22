@@ -18,7 +18,11 @@
       water: "#3f78a8",
       label: "#241e18",
       city: "#1e1a16",
-      titleColor: "#2c241d"
+      titleColor: "#2c241d",
+      continents: {
+        na: "#7ca87b", sa: "#d9b252", eu: "#9682ba",
+        af: "#cc7452", as: "#c46d85", oc: "#4fa8b0", an: "#c4d4e3"
+      }
     },
     {
       id: "cosmic-atlas",
@@ -32,7 +36,11 @@
       water: "#3d6a99",
       label: "#f5ecd8",
       city: "#fff5de",
-      titleColor: "#f0e4c8"
+      titleColor: "#f0e4c8",
+      continents: {
+        na: "#5f9978", sa: "#d4a84f", eu: "#8e7ec2",
+        af: "#cc734b", as: "#c46684", oc: "#4ba3b3", an: "#a9bfd4"
+      }
     },
     {
       id: "midnight-gold",
@@ -41,12 +49,16 @@
       ocean: "#182438",
       land: "#d6ad60",
       border: "#0f141e",
-      graticule: "#3c4f70",
+      graticule: "#485d82",
       cutout: "#9c7e44",
       water: "#33527a",
       label: "#f5e6c4",
       city: "#fff6e0",
-      titleColor: "#e6cfa0"
+      titleColor: "#e6cfa0",
+      continents: {
+        na: "#c7a86b", sa: "#d9bd78", eu: "#b0936d",
+        af: "#c48554", as: "#b89c74", oc: "#9ca89e", an: "#d4ccb8"
+      }
     },
     {
       id: "blueprint",
@@ -60,7 +72,11 @@
       water: "#4c80b3",
       label: "#102840",
       city: "#163554",
-      titleColor: "#eef5fb"
+      titleColor: "#eef5fb",
+      continents: {
+        na: "#d4e6f5", sa: "#b8d7f0", eu: "#e3effa",
+        af: "#a3c8e8", as: "#c4def2", oc: "#95bfe0", an: "#f0f7fc"
+      }
     },
     {
       id: "terracotta",
@@ -69,12 +85,16 @@
       ocean: "#dfcfb8",
       land: "#b8543a",
       border: "#5c2a1d",
-      graticule: "#a8947a",
+      graticule: "#998368",
       cutout: "#8a5a44",
-      water: "#738c8c",
+      water: "#6e8787",
       label: "#2b1610",
       city: "#2b1610",
-      titleColor: "#422217"
+      titleColor: "#422217",
+      continents: {
+        na: "#8c9669", sa: "#d4a257", eu: "#a87868",
+        af: "#c46643", as: "#b87e54", oc: "#739186", an: "#d6cab8"
+      }
     },
     {
       id: "nordic-sage",
@@ -83,12 +103,16 @@
       ocean: "#d5e0db",
       land: "#5c7a6b",
       border: "#2a3b32",
-      graticule: "#8fa69b",
+      graticule: "#7a9488",
       cutout: "#6e8278",
       water: "#6e9aa3",
       label: "#1a2620",
       city: "#16211b",
-      titleColor: "#24332b"
+      titleColor: "#24332b",
+      continents: {
+        na: "#6d8f7b", sa: "#b5a86b", eu: "#868fa8",
+        af: "#b8856c", as: "#a87e8a", oc: "#5f9499", an: "#d2dce0"
+      }
     }
   ];
 
@@ -119,6 +143,7 @@
       curvatureScale: parseFloat($("curvature-scale").value),
       centralLon: parseFloat($("central-lon").value),
       rotation: parseFloat($("rotation").value),
+      mapScale: parseFloat($("map-scale").value),
       resolution: $("resolution").value,
       bg: $("color-bg").value,
       ocean: $("color-ocean").value,
@@ -395,7 +420,7 @@
 
     const availW = width - 2 * padX;
     const availH = height - padTop - padBottom;
-    const scale = Math.min(availW / bounds.width, availH / bounds.height);
+    const scale = Math.min(availW / bounds.width, availH / bounds.height) * (state.mapScale || 1.0);
 
     const cx = (bounds.minX + bounds.maxX) * 0.5;
     const cy = (bounds.minY + bounds.maxY) * 0.5;
@@ -1059,6 +1084,15 @@
     $("color-water").value = theme.water;
     $("color-label").value = theme.label;
     $("color-city").value = theme.city;
+    if (theme.continents) {
+      $("color-cont-na").value = theme.continents.na;
+      $("color-cont-sa").value = theme.continents.sa;
+      $("color-cont-eu").value = theme.continents.eu;
+      $("color-cont-af").value = theme.continents.af;
+      $("color-cont-as").value = theme.continents.as;
+      $("color-cont-oc").value = theme.continents.oc;
+      $("color-cont-an").value = theme.continents.an;
+    }
 
     document.querySelectorAll(".theme-btn").forEach(btn => {
       btn.classList.toggle("active", btn.dataset.id === theme.id);
@@ -1173,13 +1207,14 @@
       $("curvature-scale-val").textContent = cs === 100 ? "100% (Exact)" : `${cs}%`;
       $("central-lon-val").textContent = `${$("central-lon").value}°`;
       $("rotation-val").textContent = `${$("rotation").value}°`;
+      $("map-scale-val").textContent = `${Math.round(parseFloat($("map-scale").value) * 100)}%`;
       $("border-width-val").textContent = `${parseFloat($("border-width").value).toFixed(2)} px`;
       $("graticule-width-val").textContent = `${parseFloat($("graticule-width").value).toFixed(2)} px`;
       $("label-scale-val").textContent = `${Math.round(parseFloat($("label-scale").value) * 100)}%`;
       $("star-density-val").textContent = `${Math.round(parseFloat($("star-density").value) * 100)}%`;
     };
 
-    const rangeIds = ["loops", "curvature-scale", "central-lon", "rotation", "border-width", "graticule-width", "label-scale", "star-density"];
+    const rangeIds = ["loops", "curvature-scale", "central-lon", "rotation", "map-scale", "border-width", "graticule-width", "label-scale", "star-density"];
     for (const id of rangeIds) {
       $(id).addEventListener("input", () => {
         syncReadouts();
