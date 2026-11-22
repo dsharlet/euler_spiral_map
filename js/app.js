@@ -540,10 +540,16 @@
       lines.push(`    <g id="graticule" clip-path="url(#${clipId})" fill="none" stroke="${state.graticule}" stroke-linecap="round">`);
       const normalParts = [];
       const strongParts = [];
+      const fadedParts = [];
       for (const gLine of graticule) {
         const d = ringsToPathD([gLine.pts], mapPt, false);
         if (!d) continue;
-        if (gLine.kind === "equator" || gLine.kind === "prime") {
+        const op = gLine.opacity !== undefined ? gLine.opacity : 1.0;
+        const isStrong = gLine.kind === "equator" || gLine.kind === "prime";
+        if (op < 0.99) {
+          const baseOp = isStrong ? 0.82 : 0.48;
+          fadedParts.push({ d, w: isStrong ? gratStrongW : gratW, op: (baseOp * op).toFixed(3) });
+        } else if (isStrong) {
           strongParts.push(d);
         } else {
           normalParts.push(d);
@@ -554,6 +560,9 @@
       }
       if (strongParts.length) {
         lines.push(`      <path d="${strongParts.join("")}" stroke-width="${gratStrongW}" stroke-opacity="0.82" />`);
+      }
+      for (const fp of fadedParts) {
+        lines.push(`      <path d="${fp.d}" stroke-width="${fp.w}" stroke-opacity="${fp.op}" />`);
       }
       lines.push("    </g>");
 
@@ -578,6 +587,7 @@
 
         for (const gLine of graticule) {
           if (!gLine.label || !gLine.pts || gLine.pts.length < 3) continue;
+          if (gLine.opacity !== undefined && gLine.opacity < 0.99) continue;
           const n = gLine.pts.length;
           // Place 2-3 spaced labels along long parallels, and 1 centered label on each meridian segment
           const indices = (gLine.kind === "parallel" || gLine.kind === "equator")
@@ -600,15 +610,27 @@
 
     if (state.showTropics && specialParallels && specialParallels.length) {
       const spParts = [];
+      const spFaded = [];
       for (const sp of specialParallels) {
         const d = ringsToPathD([sp.pts], mapPt, false);
-        if (d) spParts.push(d);
+        if (!d) continue;
+        const op = sp.opacity !== undefined ? sp.opacity : 1.0;
+        if (op < 0.99) {
+          spFaded.push({ d, op: (0.72 * op).toFixed(3) });
+        } else {
+          spParts.push(d);
+        }
       }
-      if (spParts.length) {
+      if (spParts.length || spFaded.length) {
         lines.push(
-          `    <g id="special-parallels" clip-path="url(#${clipId})" fill="none" stroke="${state.graticule}" stroke-width="${tropicW}" stroke-dasharray="${tropicDash}" stroke-opacity="0.72">`
+          `    <g id="special-parallels" clip-path="url(#${clipId})" fill="none" stroke="${state.graticule}" stroke-width="${tropicW}" stroke-dasharray="${tropicDash}">`
         );
-        lines.push(`      <path d="${spParts.join("")}" />`);
+        if (spParts.length) {
+          lines.push(`      <path d="${spParts.join("")}" stroke-opacity="0.72" />`);
+        }
+        for (const fp of spFaded) {
+          lines.push(`      <path d="${fp.d}" stroke-opacity="${fp.op}" />`);
+        }
         lines.push("    </g>");
       }
     }

@@ -338,7 +338,7 @@
         const dLon = wrapRad(lo - centralLonRad);
         const k = nominalLoop(centralLonRad + dLon, la);
         const uMer = k + dLon / TWO_PI;
-        if (uMer < -halfL - 0.5 || uMer > halfL + 0.5) {
+        if (uMer < -halfL - 0.125 || uMer > halfL + 0.125) {
           if (curPts.length >= 2) out.push({ pts: curPts, kind, deg, label });
           curPts = [];
           curK = null;
@@ -398,27 +398,71 @@
         return lines;
       }
 
-      // 1. Parallels of latitude (small +/-0.54 overshoot reaches strip edge without crossing into adjacent turns)
+      // 1. Parallels of latitude: full opacity up to uFadeStart (120W at L=3/cLon=90),
+      //    then smoothly fading out over the next 4 graticule lines toward each pole.
+      const uFadeStart = halfL + 1 / 12;
+      const uFadeSpan = (4 * step) / 360;
+      const uFadeEnd = uFadeStart + uFadeSpan;
+      const pushParallelRange = (phi, a, b, kind, deg, label, opacity) => {
+        if (b - a < 1e-4) return;
+        const segs = Math.max(8, Math.ceil((b - a) * 100));
+        const pts = [];
+        for (let i = 0; i <= segs; i++) {
+          const u = a + ((b - a) * i) / segs;
+          pts.push(projectNearU(centralLonRad + TWO_PI * u, phi, u));
+        }
+        lines.push({ pts, kind, deg, label, opacity });
+      };
+
       for (let latDeg = -90 + step; latDeg < 90; latDeg += step) {
         const phi = latDeg * DEG2RAD;
         const uPhi = phi / wPhi;
-        const u0 = Math.max(-halfL - 0.5, uPhi - 0.54);
-        const u1 = Math.min(halfL + 0.5, uPhi + 0.54);
+        const u0 = Math.max(-uFadeEnd, uPhi - 0.54);
+        const u1 = Math.min(uFadeEnd, uPhi + 0.54);
         if (u1 - u0 < 1e-4) continue;
-        const segs = Math.max(40, Math.ceil((u1 - u0) * 100));
-        const pts = [];
-        for (let i = 0; i <= segs; i++) {
-          const u = u0 + ((u1 - u0) * i) / segs;
-          const lonRad = centralLonRad + TWO_PI * u;
-          pts.push(projectNearU(lonRad, phi, u));
-        }
+        const kind = latDeg === 0 ? "equator" : "parallel";
         const label = latDeg === 0 ? "0°" : `${Math.abs(latDeg)}°${latDeg > 0 ? "N" : "S"}`;
-        lines.push({ pts, kind: latDeg === 0 ? "equator" : "parallel", deg: latDeg, label });
+
+        // Full-opacity interior segment
+        const main0 = Math.max(u0, -uFadeStart);
+        const main1 = Math.min(u1, uFadeStart);
+        if (main1 - main0 >= 1e-4) {
+          pushParallelRange(phi, main0, main1, kind, latDeg, label, 1.0);
+        }
+
+        // Smooth polar fade tails (8 sub-segments across uFadeSpan)
+        const fadeSteps = 8;
+        if (u0 < -uFadeStart) {
+          for (let s = 0; s < fadeSteps; s++) {
+            const segHi = -uFadeStart - (uFadeSpan * s) / fadeSteps;
+            const segLo = -uFadeStart - (uFadeSpan * (s + 1)) / fadeSteps;
+            const a = Math.max(u0, segLo);
+            const b = Math.min(u1, segHi);
+            if (b - a >= 1e-4) {
+              const op = 1 - (s + 0.5) / fadeSteps;
+              pushParallelRange(phi, a, b, kind, latDeg, "", op);
+            }
+          }
+        }
+        if (u1 > uFadeStart) {
+          for (let s = 0; s < fadeSteps; s++) {
+            const segLo = uFadeStart + (uFadeSpan * s) / fadeSteps;
+            const segHi = uFadeStart + (uFadeSpan * (s + 1)) / fadeSteps;
+            const a = Math.max(u0, segLo);
+            const b = Math.min(u1, segHi);
+            if (b - a >= 1e-4) {
+              const op = 1 - (s + 0.5) / fadeSteps;
+              pushParallelRange(phi, a, b, kind, latDeg, "", op);
+            }
+          }
+        }
       }
 
-      // 2. Meridians of longitude
-      const kMin = Math.floor(-halfL - 0.5) - 1;
-      const kMax = Math.ceil(halfL + 0.5) + 1;
+      // 2. Meridians of longitude (fade smoothly over the 4 lines past uFadeStart)
+      const kMin = Math.floor(-uFadeEnd) - 1;
+      const kMax = Math.ceil(uFadeEnd) + 1;
+      const northPoleU = slopeSign * halfL;
+      const southPoleU = -slopeSign * halfL;
       for (let lonDeg = -180; lonDeg < 180; lonDeg += step) {
         const lonRad = lonDeg * DEG2RAD;
         const dLon = wrapRad(lonRad - centralLonRad);
@@ -429,18 +473,39 @@
             : `${Math.abs(lonDeg)}°${lonDeg > 0 ? "E" : "W"}`;
         for (let k = kMin; k <= kMax; k++) {
           const uMer = k + dLon / TWO_PI;
-          if (uMer < -halfL - 0.5 || uMer > halfL + 0.5) continue;
+          const absU = Math.abs(uMer);
+          if (absU >= uFadeEnd - 1e-6) continue;
+          const opacity = absU <= uFadeStart + 1e-6
+            ? 1.0
+            : clamp(1.0 - (absU - uFadeStart) / uFadeSpan, 0, 1);
+          if (opacity <= 0.01) continue;
           const phiCenter = wPhi * uMer;
           const phiLo = Math.max(-HALF_PI, phiCenter - 0.54 * absWPhi);
           const phiHi = Math.min(HALF_PI, phiCenter + 0.54 * absWPhi);
           if (phiHi - phiLo < 1e-3) continue;
+          const hitsNorthPole = phiHi >= HALF_PI - 1e-6;
+          const hitsSouthPole = phiLo <= -HALF_PI + 1e-6;
           const pts = [];
-          const segs = 14;
+          const segs = 16;
           for (let i = 0; i <= segs; i++) {
             const phi = phiLo + ((phiHi - phiLo) * i) / segs;
-            pts.push(projectNearU(centralLonRad + dLon, phi, uMer));
+            if (hitsNorthPole && phi >= HALF_PI - 1e-6) {
+              pts.push(projectOnPolarCap(centralLonRad + dLon, HALF_PI, northPoleU));
+            } else if (hitsSouthPole && phi <= -HALF_PI + 1e-6) {
+              pts.push(projectOnPolarCap(centralLonRad + dLon, -HALF_PI, southPoleU));
+            } else if (hitsNorthPole && phi > 70 * DEG2RAD) {
+              const t = smoothstep(70 * DEG2RAD, HALF_PI, phi);
+              const uBlend = (1 - t) * clamp(uMer, -halfL, halfL) + t * northPoleU;
+              pts.push(projectNearU(centralLonRad + dLon, phi, uBlend));
+            } else if (hitsSouthPole && phi < -70 * DEG2RAD) {
+              const t = smoothstep(70 * DEG2RAD, HALF_PI, -phi);
+              const uBlend = (1 - t) * clamp(uMer, -halfL, halfL) + t * southPoleU;
+              pts.push(projectNearU(centralLonRad + dLon, phi, uBlend));
+            } else {
+              pts.push(projectNearU(centralLonRad + dLon, phi, uMer));
+            }
           }
-          lines.push({ pts, kind: lonDeg === 0 ? "prime" : "meridian", deg: lonDeg, label });
+          lines.push({ pts, kind: lonDeg === 0 ? "prime" : "meridian", deg: lonDeg, label, opacity });
         }
       }
 
@@ -472,20 +537,49 @@
         }
         return lines;
       }
+      const spFadeStart = halfL + 1 / 12;
+      const spFadeSpan = 1 / 6;
+      const spFadeEnd = spFadeStart + spFadeSpan;
+      const pushSpRange = (phi, a, b, name, opacity) => {
+        if (b - a < 1e-4) return;
+        const segs = Math.max(8, Math.ceil((b - a) * 110));
+        const pts = [];
+        for (let i = 0; i <= segs; i++) {
+          const u = a + ((b - a) * i) / segs;
+          pts.push(projectNearU(centralLonRad + TWO_PI * u, phi, u));
+        }
+        lines.push({ pts, name, opacity });
+      };
       for (const sp of specials) {
         const phi = sp.lat * DEG2RAD;
         const uPhi = phi / wPhi;
-        const u0 = Math.max(-halfL - 0.5, uPhi - 0.54);
-        const u1 = Math.min(halfL + 0.5, uPhi + 0.54);
+        const u0 = Math.max(-spFadeEnd, uPhi - 0.54);
+        const u1 = Math.min(spFadeEnd, uPhi + 0.54);
         if (u1 - u0 < 1e-4) continue;
-        const segs = Math.max(44, Math.ceil((u1 - u0) * 110));
-        const pts = [];
-        for (let i = 0; i <= segs; i++) {
-          const u = u0 + ((u1 - u0) * i) / segs;
-          const lonRad = centralLonRad + TWO_PI * u;
-          pts.push(projectNearU(lonRad, phi, u));
+        const main0 = Math.max(u0, -spFadeStart);
+        const main1 = Math.min(u1, spFadeStart);
+        if (main1 - main0 >= 1e-4) {
+          pushSpRange(phi, main0, main1, sp.name, 1.0);
         }
-        lines.push({ pts, name: sp.name });
+        const fadeSteps = 8;
+        if (u0 < -spFadeStart) {
+          for (let s = 0; s < fadeSteps; s++) {
+            const segHi = -spFadeStart - (spFadeSpan * s) / fadeSteps;
+            const segLo = -spFadeStart - (spFadeSpan * (s + 1)) / fadeSteps;
+            const a = Math.max(u0, segLo);
+            const b = Math.min(u1, segHi);
+            if (b - a >= 1e-4) pushSpRange(phi, a, b, sp.name, 1 - (s + 0.5) / fadeSteps);
+          }
+        }
+        if (u1 > spFadeStart) {
+          for (let s = 0; s < fadeSteps; s++) {
+            const segLo = spFadeStart + (spFadeSpan * s) / fadeSteps;
+            const segHi = spFadeStart + (spFadeSpan * (s + 1)) / fadeSteps;
+            const a = Math.max(u0, segLo);
+            const b = Math.min(u1, segHi);
+            if (b - a >= 1e-4) pushSpRange(phi, a, b, sp.name, 1 - (s + 0.5) / fadeSteps);
+          }
+        }
       }
       return lines;
     }
