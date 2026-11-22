@@ -469,7 +469,7 @@
       if (d) cutoutPaths.push({ d, countryName: c.countryName, fromLoop: c.fromLoop, onLoop: c.onLoop });
     }
 
-    const maskId = "strip-cutout-mask";
+    const cutoutClipId = "strip-cutout-clip";
     const clipId = "ocean-strip-clip";
     const landClipId = "countries-clip";
 
@@ -514,13 +514,12 @@
     lines.push(`      <path d="${countryPathData.map(item => item.d).join("")}" clip-rule="evenodd" />`);
     lines.push("    </clipPath>");
 
-    // Mask: white = visible strip, black = space occupied by a country placed on another loop!
-    lines.push(`    <mask id="${maskId}">`);
-    lines.push(`      <rect x="0" y="0" width="${width}" height="${height}" fill="#ffffff" />`);
-    for (const cp of cutoutPaths) {
-      lines.push(`      <path d="${cp.d}" fill="#000000" fill-rule="evenodd" />`);
-    }
-    lines.push("    </mask>");
+    // Pure-vector cutout clipPath (evenodd): full canvas minus every country's ghost footprint
+    // on other loops — stays 100% vector in PDF export (avoids SVG <mask> rasterization).
+    const allCutoutClipD = `M0,0H${width}V${height}H0Z${cutoutPaths.map(cp => cp.d).join("")}`;
+    lines.push(`    <clipPath id="${cutoutClipId}">`);
+    lines.push(`      <path d="${allCutoutClipD}" clip-rule="evenodd" />`);
+    lines.push("    </clipPath>");
     lines.push("  </defs>");
 
     // Layer 1: Background (Starfield & Milky Way or solid paper)
@@ -532,8 +531,8 @@
       lines.push(`  </g>`);
     }
 
-    // Layer 2: Ocean Strip + Graticules + Special Parallels + Ocean Names (masked by cutouts!)
-    lines.push(`  <g id="ocean-strip" mask="url(#${maskId})">`);
+    // Layer 2: Ocean Strip + Graticules + Special Parallels + Ocean Names (clipped by cutouts!)
+    lines.push(`  <g id="ocean-strip" clip-path="url(#${cutoutClipId})">`);
     lines.push(`    <path d="${oceanPathD}" fill="${state.ocean}" />`);
 
     if (state.showGraticule && graticule.length) {
@@ -1072,23 +1071,54 @@
 
   /**
    * Export a clean, high-resolution standalone SVG file.
+   * Uses the File System Access API (Save As dialog) when available so the user
+   * can pick any destination path, with automatic fallback to browser download.
    */
-  function exportSvg() {
+  async function exportSvg() {
     if (!lastRenderData) return;
     const state = getState();
+    const suggestedName = `euler-spiral-map-${state.loops}loops.svg`;
+
+    let fileHandle = null;
+    if (typeof window.showSaveFilePicker === "function") {
+      try {
+        fileHandle = await window.showSaveFilePicker({
+          id: "euler-spiral-map-svg",
+          suggestedName,
+          types: [
+            {
+              description: "SVG Vector Graphic",
+              accept: { "image/svg+xml": [".svg"] }
+            }
+          ]
+        });
+      } catch (err) {
+        if (err && err.name === "AbortError") return;
+        fileHandle = null;
+      }
+    }
+
     const svgText = buildSvgMarkup(state, lastRenderData, {
       width: state.exportWidth,
       height: state.exportHeight,
       interactive: false
     });
+    const fullSvg = '<?xml version="1.0" encoding="UTF-8"?>\n' + svgText;
 
-    const blob = new Blob(['<?xml version="1.0" encoding="UTF-8"?>\n' + svgText], {
+    if (fileHandle) {
+      const writable = await fileHandle.createWritable();
+      await writable.write(fullSvg);
+      await writable.close();
+      return;
+    }
+
+    const blob = new Blob([fullSvg], {
       type: "image/svg+xml;charset=utf-8"
     });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `euler-spiral-map-${state.loops}loops.svg`;
+    a.download = suggestedName;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
