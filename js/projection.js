@@ -100,49 +100,75 @@
       return [rx, -ry];
     }
 
+    const GOLDEN_INV = 0.6180339887498949;
+
+    function smoothstep(edge0, edge1, x) {
+      const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+      return t * t * (3 - 2 * t);
+    }
+
     /**
      * Exact isometric projection of a spherical point (lonRad, latRad)
      * onto the unrolled strip near initial loop parameter uInit.
+     *
+     * Uses smooth golden-section maximization of q . p(u) in a tight window
+     * around uInit (eliminating Newton basin jumps near the poles). When a
+     * country protrudes far outside its strip (|v| > 1) and uAnchor is given,
+     * smoothly blends u toward uAnchor so polar islands stay well-proportioned.
      */
-    function projectNearU(lonRad, latRad, uInit) {
+    function projectNearU(lonRad, latRad, uInit, uAnchor = null) {
       const dlon = lonRad - centralLonRad;
       const cLat = Math.cos(latRad);
       const qx = cLat * Math.cos(dlon);
       const qy = cLat * Math.sin(dlon);
       const qz = Math.sin(latRad);
 
-      const uLo = Math.max(-halfL, uInit - 0.28);
-      const uHi = Math.min(halfL, uInit + 0.28);
-      let u = clamp(uInit, uLo, uHi);
+      let a = Math.max(-halfL, uInit - 0.08);
+      let b = Math.min(halfL, uInit + 0.08);
+      let uOpt;
 
-      // 4 Newton iterations to maximize q . p(u) (solve q . p'(u) = 0 with q . p''(u) < 0)
-      for (let iter = 0; iter < 4; iter++) {
-        const phi = wPhi * u;
-        const lam = wLam * u;
-        const cp = Math.cos(phi);
-        const sp = Math.sin(phi);
-        const cl = Math.cos(lam);
-        const sl = Math.sin(lam);
-
-        const dpx = -wPhi * sp * cl - wLam * cp * sl;
-        const dpy = -wPhi * sp * sl + wLam * cp * cl;
-        const dpz = wPhi * cp;
-
-        const d2px = -(wPhi * wPhi + wLam * wLam) * cp * cl + 2 * wPhi * wLam * sp * sl;
-        const d2py = -(wPhi * wPhi + wLam * wLam) * cp * sl - 2 * wPhi * wLam * sp * cl;
-        const d2pz = -wPhi * wPhi * sp;
-
-        const f = qx * dpx + qy * dpy + qz * dpz;
-        const df = qx * d2px + qy * d2py + qz * d2pz;
-        // Only take Newton step where q . p(u) is strictly concave (df < 0)
-        if (df >= -1e-6) break;
-
-        const step = clamp(f / df, -0.12, 0.12);
-        u = clamp(u - step, uLo, uHi);
-        if (Math.abs(step) < 1e-9) break;
+      if (b <= a + 1e-9) {
+        uOpt = clamp(uInit, -halfL, halfL);
+      } else {
+        const score = uVal => {
+          const phi = wPhi * uVal;
+          const lam = wLam * uVal;
+          const cp = Math.cos(phi);
+          return qx * cp * Math.cos(lam) + qy * cp * Math.sin(lam) + qz * Math.sin(phi);
+        };
+        let c = b - GOLDEN_INV * (b - a);
+        let d = a + GOLDEN_INV * (b - a);
+        let fc = score(c);
+        let fd = score(d);
+        for (let iter = 0; iter < 12; iter++) {
+          if (fc > fd) {
+            b = d;
+            d = c;
+            fd = fc;
+            c = b - GOLDEN_INV * (b - a);
+            fc = score(c);
+          } else {
+            a = c;
+            c = d;
+            fc = fd;
+            d = a + GOLDEN_INV * (b - a);
+            fd = score(d);
+          }
+        }
+        uOpt = 0.5 * (a + b);
       }
 
-      return projectPointAtU(qx, qy, qz, u);
+      let uFinal = uOpt;
+      if (uAnchor !== null) {
+        const v = (2.0 * latRad) / absWPhi - 2.0 * slopeSign * uInit;
+        const absV = Math.abs(v);
+        if (absV > 1.0) {
+          const blend = smoothstep(1.0, 2.2, absV);
+          uFinal = clamp((1.0 - blend) * uOpt + blend * uAnchor, -halfL, halfL);
+        }
+      }
+
+      return projectPointAtU(qx, qy, qz, uFinal);
     }
 
     /**
@@ -159,11 +185,11 @@
     }
 
     /**
-     * Project (lonRad, latRad) on assigned loop k.
+     * Project (lonRad, latRad) on assigned loop k (with optional country uAnchor).
      */
-    function lonLatToXY(lonRad, latRad, k) {
+    function lonLatToXY(lonRad, latRad, k, uAnchor = null) {
       const uInit = k + (lonRad - centralLonRad) / TWO_PI;
-      return projectNearU(lonRad, latRad, uInit);
+      return projectNearU(lonRad, latRad, uInit, uAnchor);
     }
 
     /**
@@ -656,7 +682,8 @@
             assignedLoop = bestK;
           }
 
-          // 4. Project intact cluster onto assignedLoop
+          // 4. Project intact cluster onto assignedLoop (using cluster's uAnchor for smooth polar protrusions)
+          const uAnchor = clamp(assignedLoop + (refLonRad - centralLonRad) / TWO_PI, -halfL, halfL);
           const projectedRings = [];
           let vMin = Infinity;
           let vMax = -Infinity;
@@ -683,7 +710,7 @@
                   }
                 }
                 const denseRad = densifyLonLatRing(ringRad, 2.5 * DEG2RAD);
-                const xyRing = denseRad.map(([lo, la]) => lonLatToXY(lo, la, assignedLoop));
+                const xyRing = denseRad.map(([lo, la]) => lonLatToXY(lo, la, assignedLoop, uAnchor));
                 if (xyRing.length >= 3) {
                   projectedRings.push(xyRing);
                 }
@@ -757,12 +784,13 @@
               const labelLatRad = clamp(lyDeg * DEG2RAD, -HALF_PI + 0.01, HALF_PI - 0.01);
               labelXY = isAntarctica
                 ? projectOnPolarCap(labelLonRad, -82 * DEG2RAD, southPoleU)
-                : lonLatToXY(labelLonRad, labelLatRad, assignedLoop);
+                : lonLatToXY(labelLonRad, labelLatRad, assignedLoop, uAnchor);
               labelAngle = localTangentAngleDeg(labelLonRad, labelLatRad, assignedLoop, isAntarctica);
 
               const meta = {
                 assignedLoop,
                 refLonRad,
+                uAnchor,
                 isAntarctica
               };
               if (adm0) countryByCode[adm0] = meta;
@@ -778,7 +806,8 @@
                 maxLat: maxLatDeg,
                 polygons,
                 assignedLoop,
-                refLonRad
+                refLonRad,
+                uAnchor
               });
             }
 
@@ -859,12 +888,13 @@
           ? cMatch.assignedLoop
           : nominalLoop(st.lon * DEG2RAD, st.lat * DEG2RAD);
 
+        const uAnchor = cMatch ? cMatch.uAnchor : null;
         const rings = [];
         for (const poly of polygons) {
           for (const ring of poly) {
             const unwrapped = unwrapRingToRad(ring, refLonRad, false);
             const dense = densifyLonLatRing(unwrapped, 2.0 * DEG2RAD);
-            const xy = dense.map(([lo, la]) => lonLatToXY(lo, la, k));
+            const xy = dense.map(([lo, la]) => lonLatToXY(lo, la, k, uAnchor));
             if (xy.length >= 3) rings.push(xy);
           }
         }
@@ -908,6 +938,7 @@
           ? cMatch.assignedLoop
           : nominalLoop(midPt[0] * DEG2RAD, midPt[1] * DEG2RAD);
 
+        const uAnchor = cMatch ? cMatch.uAnchor : null;
         const projectedLines = [];
         for (const coords of lines) {
           if (coords.length < 2) continue;
@@ -926,7 +957,7 @@
             }
           }
           dense.push(unwrapped[unwrapped.length - 1]);
-          projectedLines.push(dense.map(([lo, la]) => lonLatToXY(lo, la, k)));
+          projectedLines.push(dense.map(([lo, la]) => lonLatToXY(lo, la, k, uAnchor)));
         }
 
         if (projectedLines.length) {
@@ -975,7 +1006,7 @@
         } else if (cInfo) {
           const lonRad = cInfo.refLonRad + wrapRad(lonDeg * DEG2RAD - cInfo.refLonRad);
           const latRad = latDeg * DEG2RAD;
-          xy = lonLatToXY(lonRad, latRad, cInfo.assignedLoop);
+          xy = lonLatToXY(lonRad, latRad, cInfo.assignedLoop, cInfo.uAnchor ?? null);
           angle = localTangentAngleDeg(lonRad, latRad, cInfo.assignedLoop, false);
         } else {
           const lonRad = centralLonRad + wrapRad(lonDeg * DEG2RAD - centralLonRad);
@@ -1075,6 +1106,7 @@
           ? cInfo.assignedLoop
           : nominalLoop(midPt[0] * DEG2RAD, midPt[1] * DEG2RAD);
 
+        const uAnchor = cInfo ? (cInfo.uAnchor ?? null) : null;
         const projectedLines = [];
         for (const coords of lines) {
           if (coords.length < 2) continue;
@@ -1092,7 +1124,7 @@
             }
           }
           dense.push(unwrapped[unwrapped.length - 1]);
-          projectedLines.push(dense.map(([lo, la]) => lonLatToXY(lo, la, k)));
+          projectedLines.push(dense.map(([lo, la]) => lonLatToXY(lo, la, k, uAnchor)));
         }
 
         if (projectedLines.length) {
