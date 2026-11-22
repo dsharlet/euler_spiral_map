@@ -1,0 +1,970 @@
+/**
+ * Distortion-Free Isometric Euler Spiral Strip Map Projection Engine
+ *
+ * Peels the unit sphere into an L-loop continuous strip and lays it flat in 2D
+ * using exact Fermi / geodesic normal coordinates around the isometric unrolled
+ * spherical helix. Scale is 1:1 along the entire centerline (0% distortion) and
+ * approaches 0% everywhere as the number of loops increases.
+ *
+ * Each country is assigned intact to the single loop covering its majority area
+ * (or centroid). Countries that cross a strip boundary protrude intact beyond
+ * their assigned strip, while their exact footprint on the adjacent loop(s) is
+ * clipped and masked out of the ocean strip and graticule.
+ */
+
+(function (global) {
+  "use strict";
+
+  const DEG2RAD = Math.PI / 180;
+  const HALF_PI = Math.PI * 0.5;
+  const TWO_PI = Math.PI * 2;
+
+  function wrapRad(a) {
+    let r = (a + Math.PI) % TWO_PI;
+    if (r < 0) r += TWO_PI;
+    return r - Math.PI;
+  }
+
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : v > hi ? hi : v;
+  }
+
+  function createProjection(params) {
+    const loops = Math.max(1.5, Number(params.loops) || 5);
+    const halfL = loops * 0.5;
+    const slopeSign = params.invertSlope ? -1 : 1;
+    const absWPhi = Math.PI / loops;
+    const wPhi = slopeSign * absWPhi;
+    const wLam = TWO_PI;
+    const curvatureScale = clamp(Number(params.curvatureScale) || 1.0, 0.7, 1.0);
+    const centralLonRad = (Number(params.centralLon) || 0) * DEG2RAD;
+    const placementMode = params.placementMode || "area"; // "area" | "centroid"
+    const rotationRad = (Number(params.rotation) || 0) * DEG2RAD;
+
+    const cosRot = Math.cos(rotationRad);
+    const sinRot = Math.sin(rotationRad);
+
+    const spiral = global.EulerSpiral.buildIsometricSpiral(loops, curvatureScale, slopeSign, 2400);
+
+    /**
+     * Exact 2D logarithmic-map projection of 3D unit-sphere point (qx, qy, qz)
+     * into the local tangent frame of the spherical helix at parameter u.
+     *
+     * When u is the exact orthogonal foot (q . T_sph = 0), dTan = 0 and this
+     * reduces to pure Fermi normal coordinates. When u reaches a polar endpoint
+     * (+/- halfL), preserving dTan seamlessly transitions into an exact isometric
+     * azimuthal equidistant polar cap with zero flattening or seam artifacts.
+     */
+    function projectPointAtU(qx, qy, qz, u) {
+      const phi = wPhi * u;
+      const lam = wLam * u;
+      const cp = Math.cos(phi);
+      const sp = Math.sin(phi);
+      const cl = Math.cos(lam);
+      const sl = Math.sin(lam);
+
+      const px = cp * cl;
+      const py = cp * sl;
+      const pz = sp;
+
+      const dpx = -wPhi * sp * cl - wLam * cp * sl;
+      const dpy = -wPhi * sp * sl + wLam * cp * cl;
+      const dpz = wPhi * cp;
+      const vs = Math.hypot(dpx, dpy, dpz) || 1;
+      const tx = dpx / vs;
+      const ty = dpy / vs;
+      const tz = dpz / vs;
+
+      // Unit normal on sphere N_sph = p x T_sph (points northward across the strip)
+      const nx = py * tz - pz * ty;
+      const ny = pz * tx - px * tz;
+      const nz = px * ty - py * tx;
+
+      const dotP = qx * px + qy * py + qz * pz;
+      const dotT = qx * tx + qy * ty + qz * tz;
+      const dotN = qx * nx + qy * ny + qz * nz;
+
+      const r = Math.hypot(dotT, dotN);
+      const rho = Math.atan2(r, dotP);
+      const s = r > 1e-12 ? rho / r : 0;
+      const dTan = dotT * s;
+      const dPerp = dotN * s;
+
+      const frame = spiral.sample(u);
+      const mx = frame.x + dTan * frame.tx + dPerp * frame.nx;
+      const my = frame.y + dTan * frame.ty + dPerp * frame.ny;
+
+      const rx = mx * cosRot - my * sinRot;
+      const ry = mx * sinRot + my * cosRot;
+      // Flip Y for SVG coordinates (Y increases downward)
+      return [rx, -ry];
+    }
+
+    /**
+     * Exact isometric projection of a spherical point (lonRad, latRad)
+     * onto the unrolled strip near initial loop parameter uInit.
+     */
+    function projectNearU(lonRad, latRad, uInit) {
+      const dlon = lonRad - centralLonRad;
+      const cLat = Math.cos(latRad);
+      const qx = cLat * Math.cos(dlon);
+      const qy = cLat * Math.sin(dlon);
+      const qz = Math.sin(latRad);
+
+      const uLo = Math.max(-halfL, uInit - 0.28);
+      const uHi = Math.min(halfL, uInit + 0.28);
+      let u = clamp(uInit, uLo, uHi);
+
+      // 4 Newton iterations to maximize q . p(u) (solve q . p'(u) = 0 with q . p''(u) < 0)
+      for (let iter = 0; iter < 4; iter++) {
+        const phi = wPhi * u;
+        const lam = wLam * u;
+        const cp = Math.cos(phi);
+        const sp = Math.sin(phi);
+        const cl = Math.cos(lam);
+        const sl = Math.sin(lam);
+
+        const dpx = -wPhi * sp * cl - wLam * cp * sl;
+        const dpy = -wPhi * sp * sl + wLam * cp * cl;
+        const dpz = wPhi * cp;
+
+        const d2px = -(wPhi * wPhi + wLam * wLam) * cp * cl + 2 * wPhi * wLam * sp * sl;
+        const d2py = -(wPhi * wPhi + wLam * wLam) * cp * sl - 2 * wPhi * wLam * sp * cl;
+        const d2pz = -wPhi * wPhi * sp;
+
+        const f = qx * dpx + qy * dpy + qz * dpz;
+        const df = qx * d2px + qy * d2py + qz * d2pz;
+        // Only take Newton step where q . p(u) is strictly concave (df < 0)
+        if (df >= -1e-6) break;
+
+        const step = clamp(f / df, -0.12, 0.12);
+        u = clamp(u - step, uLo, uHi);
+        if (Math.abs(step) < 1e-9) break;
+      }
+
+      return projectPointAtU(qx, qy, qz, u);
+    }
+
+    /**
+     * Project a point directly onto the South Pole (-halfL) or North Pole (+halfL)
+     * isometric azimuthal equidistant polar cap attached seamlessly to the spiral tip.
+     */
+    function projectOnPolarCap(lonRad, latRad, poleU) {
+      const dlon = lonRad - centralLonRad;
+      const cLat = Math.cos(latRad);
+      const qx = cLat * Math.cos(dlon);
+      const qy = cLat * Math.sin(dlon);
+      const qz = Math.sin(latRad);
+      return projectPointAtU(qx, qy, qz, poleU);
+    }
+
+    /**
+     * Project (lonRad, latRad) on assigned loop k.
+     */
+    function lonLatToXY(lonRad, latRad, k) {
+      const uInit = k + (lonRad - centralLonRad) / TWO_PI;
+      return projectNearU(lonRad, latRad, uInit);
+    }
+
+    /**
+     * Strip-index coordinates (uMer, v) for exact strip-boundary clipping:
+     *   v in [-1, +1]  <=>  point lies inside loop k's spherical strip
+     *   slopeSign * uMer + 0.5 * v in [-L/2, +L/2]  <=>  lat in [-pi/2, +pi/2]
+     */
+    function lonLatToUV(lonRad, latRad, k) {
+      const uMer = k + (lonRad - centralLonRad) / TWO_PI;
+      const v = (2.0 * latRad) / absWPhi - 2.0 * slopeSign * uMer;
+      return [uMer, v];
+    }
+
+    function uvToLonLat(uMer, v, k) {
+      const lonRad = centralLonRad + (uMer - k) * TWO_PI;
+      const latRad = clamp(wPhi * uMer + 0.5 * absWPhi * v, -HALF_PI, HALF_PI);
+      return [lonRad, latRad];
+    }
+
+    function nominalLoop(lonRad, latRad) {
+      const dLon = wrapRad(lonRad - centralLonRad);
+      const uPhi = latRad / wPhi;
+      return Math.round(uPhi - dLon / TWO_PI);
+    }
+
+    /**
+     * Generate the exact closed ocean strip polygon using exact perpendicular strip
+     * half-width h(u) = (pi / 2L) * cos(pitch(u)), smoothly tapering to 0 at both poles
+     * so there are no jagged polar wedges or self-overlapping tips.
+     */
+    function buildOceanStripPolygon() {
+      const steps = Math.max(500, Math.ceil(loops * 220));
+      const northEdge = [];
+      const southEdge = [];
+
+      for (let i = 0; i <= steps; i++) {
+        const u = -halfL + (loops * i) / steps;
+        const phiC = wPhi * u;
+        const cphi = Math.cos(phiC);
+        const vs = Math.hypot(absWPhi, wLam * cphi);
+        const cosPitch = (wLam * cphi) / vs;
+        const h = 0.5 * absWPhi * cosPitch;
+
+        const dNorth = Math.min(h, HALF_PI - phiC);
+        const dSouth = -Math.min(h, phiC + HALF_PI);
+
+        const frame = spiral.sample(u);
+        const nMx = frame.x + dNorth * frame.nx;
+        const nMy = frame.y + dNorth * frame.ny;
+        northEdge.push([nMx * cosRot - nMy * sinRot, -(nMx * sinRot + nMy * cosRot)]);
+
+        const sMx = frame.x + dSouth * frame.nx;
+        const sMy = frame.y + dSouth * frame.ny;
+        southEdge.push([sMx * cosRot - sMy * sinRot, -(sMx * sinRot + sMy * cosRot)]);
+      }
+      southEdge.reverse();
+      return northEdge.concat(southEdge);
+    }
+
+    /**
+     * Compute bounding box across both the ocean strip and all projected countries
+     * so protruding countries are never clipped by the SVG viewport.
+     */
+    function computeBounds(oceanPoly, countries) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      const feed = pt => {
+        if (pt[0] < minX) minX = pt[0];
+        if (pt[0] > maxX) maxX = pt[0];
+        if (pt[1] < minY) minY = pt[1];
+        if (pt[1] > maxY) maxY = pt[1];
+      };
+      for (const pt of oceanPoly) feed(pt);
+      if (countries) {
+        for (const c of countries) {
+          for (const ring of c.rings) {
+            for (const pt of ring) feed(pt);
+          }
+        }
+      }
+      return { minX, maxX, minY, maxY, width: maxX - minX, height: maxY - minY };
+    }
+
+    /**
+     * Generate graticule polylines (parallels & meridians) clipped cleanly to the strip.
+     */
+    function buildGraticule(stepDeg) {
+      const step = Math.max(5, Number(stepDeg) || 30);
+      const lines = [];
+
+      // 1. Parallels of latitude
+      for (let latDeg = -90 + step; latDeg < 90; latDeg += step) {
+        const phi = latDeg * DEG2RAD;
+        const uPhi = phi / wPhi;
+        const u0 = Math.max(-halfL, uPhi - 0.5);
+        const u1 = Math.min(halfL, uPhi + 0.5);
+        if (u1 - u0 < 1e-4) continue;
+        const segs = Math.max(36, Math.ceil((u1 - u0) * 100));
+        const pts = [];
+        for (let i = 0; i <= segs; i++) {
+          const u = u0 + ((u1 - u0) * i) / segs;
+          const lonRad = centralLonRad + TWO_PI * u;
+          pts.push(projectNearU(lonRad, phi, u));
+        }
+        lines.push({ pts, kind: latDeg === 0 ? "equator" : "parallel" });
+      }
+
+      // 2. Meridians of longitude
+      const kMin = Math.floor(-halfL) - 1;
+      const kMax = Math.ceil(halfL) + 1;
+      for (let lonDeg = -180; lonDeg < 180; lonDeg += step) {
+        const lonRad = lonDeg * DEG2RAD;
+        const dLon = wrapRad(lonRad - centralLonRad);
+        for (let k = kMin; k <= kMax; k++) {
+          const uMer = k + dLon / TWO_PI;
+          if (uMer < -halfL - 0.5 || uMer > halfL + 0.5) continue;
+          const phiCenter = wPhi * uMer;
+          const phiLo = Math.max(-HALF_PI, phiCenter - 0.5 * absWPhi);
+          const phiHi = Math.min(HALF_PI, phiCenter + 0.5 * absWPhi);
+          if (phiHi - phiLo < 1e-3) continue;
+          const pts = [];
+          const segs = 12;
+          for (let i = 0; i <= segs; i++) {
+            const phi = phiLo + ((phiHi - phiLo) * i) / segs;
+            pts.push(projectNearU(centralLonRad + dLon, phi, clamp(uMer, -halfL, halfL)));
+          }
+          lines.push({ pts, kind: lonDeg === 0 ? "prime" : "meridian" });
+        }
+      }
+
+      return lines;
+    }
+
+    /**
+     * Build special cartographic parallels: Tropics of Cancer/Capricorn (+/-23.436 deg)
+     * and Arctic/Antarctic Circles (+/-66.564 deg).
+     */
+    function buildSpecialParallels() {
+      const specials = [
+        { lat: 23.436, name: "Tropic of Cancer" },
+        { lat: -23.436, name: "Tropic of Capricorn" },
+        { lat: 66.564, name: "Arctic Circle" },
+        { lat: -66.564, name: "Antarctic Circle" }
+      ];
+      const lines = [];
+      for (const sp of specials) {
+        const phi = sp.lat * DEG2RAD;
+        const uPhi = phi / wPhi;
+        const u0 = Math.max(-halfL, uPhi - 0.5);
+        const u1 = Math.min(halfL, uPhi + 0.5);
+        if (u1 - u0 < 1e-4) continue;
+        const segs = Math.max(40, Math.ceil((u1 - u0) * 110));
+        const pts = [];
+        for (let i = 0; i <= segs; i++) {
+          const u = u0 + ((u1 - u0) * i) / segs;
+          const lonRad = centralLonRad + TWO_PI * u;
+          pts.push(projectNearU(lonRad, phi, u));
+        }
+        lines.push({ pts, name: sp.name });
+      }
+      return lines;
+    }
+
+    /**
+     * Compute local readable tangent angle (in SVG degrees, normalized to [-90, +90])
+     * at (lonRad, latRad) on loop k so text flows naturally along the spiral.
+     */
+    function localTangentAngleDeg(lonRad, latRad, k, isAntarctica = false) {
+      if (isAntarctica) return 0;
+      const d = 0.008;
+      const p0 = lonLatToXY(lonRad - d, latRad, k);
+      const p1 = lonLatToXY(lonRad + d, latRad, k);
+      let deg = (Math.atan2(p1[1] - p0[1], p1[0] - p0[0]) * 180) / Math.PI;
+      if (deg > 90) deg -= 180;
+      else if (deg < -90) deg += 180;
+      return deg;
+    }
+
+    /**
+     * Ray-casting point-in-ring test in (lonDeg, latDeg) coordinates.
+     */
+    function pointInRingDeg(lon, lat, ring) {
+      let inside = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const xi = ring[i][0], yi = ring[i][1];
+        const xj = ring[j][0], yj = ring[j][1];
+        if ((yi > lat) !== (yj > lat) && lon < ((xj - xi) * (lat - yi)) / (yj - yi + 1e-12) + xi) {
+          inside = !inside;
+        }
+      }
+      return inside;
+    }
+
+    /**
+     * Sutherland-Hodgman polygon clipping in (uMer, v) space against:
+     *   v in [-1, +1]  and  slopeSign * uMer + 0.5*v in [-halfL, +halfL]
+     */
+    function clipPolygonUV(ring) {
+      const clipEdge = (poly, insideFn, intersectFn) => {
+        if (!poly.length) return [];
+        const out = [];
+        let prev = poly[poly.length - 1];
+        let prevIn = insideFn(prev);
+        for (let i = 0; i < poly.length; i++) {
+          const curr = poly[i];
+          const currIn = insideFn(curr);
+          if (currIn) {
+            if (!prevIn) out.push(intersectFn(prev, curr));
+            out.push(curr);
+          } else if (prevIn) {
+            out.push(intersectFn(prev, curr));
+          }
+          prev = curr;
+          prevIn = currIn;
+        }
+        return out;
+      };
+
+      const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+
+      let poly = ring;
+      poly = clipEdge(poly, p => p[1] >= -1, (a, b) => lerp(a, b, (-1 - a[1]) / (b[1] - a[1])));
+      poly = clipEdge(poly, p => p[1] <= 1, (a, b) => lerp(a, b, (1 - a[1]) / (b[1] - a[1])));
+      poly = clipEdge(
+        poly,
+        p => slopeSign * p[0] + 0.5 * p[1] >= -halfL,
+        (a, b) => {
+          const fa = slopeSign * a[0] + 0.5 * a[1] + halfL;
+          const fb = slopeSign * b[0] + 0.5 * b[1] + halfL;
+          return lerp(a, b, fa / (fa - fb));
+        }
+      );
+      poly = clipEdge(
+        poly,
+        p => slopeSign * p[0] + 0.5 * p[1] <= halfL,
+        (a, b) => {
+          const fa = halfL - (slopeSign * a[0] + 0.5 * a[1]);
+          const fb = halfL - (slopeSign * b[0] + 0.5 * b[1]);
+          return lerp(a, b, fa / (fa - fb));
+        }
+      );
+      return poly;
+    }
+
+    /**
+     * Subdivide long segments in (lonRad, latRad) space so straight borders
+     * curve smoothly with the isometric spiral.
+     */
+    function densifyLonLatRing(ring, maxStepRad = 2.5 * DEG2RAD) {
+      if (ring.length < 2) return ring;
+      const out = [];
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i];
+        const b = ring[(i + 1) % ring.length];
+        out.push(a);
+        const dLon = b[0] - a[0];
+        const dLat = b[1] - a[1];
+        const n = Math.max(1, Math.ceil(Math.hypot(dLon, dLat) / maxStepRad));
+        if (n > 1) {
+          for (let s = 1; s < n; s++) {
+            const f = s / n;
+            out.push([a[0] + dLon * f, a[1] + dLat * f]);
+          }
+        }
+      }
+      return out;
+    }
+
+    function ringStats(coords) {
+      let area2 = 0;
+      let cx = 0;
+      let cy = 0;
+      const n = coords.length;
+      if (n < 3) return { area: 0, lon: 0, lat: 0 };
+
+      let prevLon = coords[0][0];
+      const unwrapped = [[prevLon, coords[0][1]]];
+      for (let i = 1; i < n; i++) {
+        let lon = coords[i][0];
+        const d = lon - prevLon;
+        if (d > 180) lon -= 360;
+        else if (d < -180) lon += 360;
+        unwrapped.push([lon, coords[i][1]]);
+        prevLon = lon;
+      }
+
+      for (let i = 0; i < n; i++) {
+        const [x0, y0] = unwrapped[i];
+        const [x1, y1] = unwrapped[(i + 1) % n];
+        const cross = x0 * y1 - x1 * y0;
+        area2 += cross;
+        cx += (x0 + x1) * cross;
+        cy += (y0 + y1) * cross;
+      }
+
+      const absArea = Math.abs(0.5 * area2);
+      if (absArea < 1e-9) {
+        return { area: 0, lon: unwrapped[0][0], lat: unwrapped[0][1] };
+      }
+      const meanLat = cy / (3 * area2);
+      const meanLon = cx / (3 * area2);
+      const sphWeight = Math.max(0.05, Math.cos(clamp(meanLat, -89, 89) * DEG2RAD));
+      return { area: absArea * sphWeight, lon: meanLon, lat: meanLat };
+    }
+
+    function getFeaturePolygons(geometry) {
+      if (!geometry) return [];
+      if (geometry.type === "Polygon") return [geometry.coordinates];
+      if (geometry.type === "MultiPolygon") return geometry.coordinates;
+      return [];
+    }
+
+    function unwrapRingToRad(coords, refLonRad, isAntarctica) {
+      const out = [];
+      if (!coords.length) return out;
+      if (isAntarctica) {
+        // Strip Natural Earth's artificial -90 deg equirectangular pole-closing slit
+        // so Antarctica forms a single seamless ring around the South Pole.
+        for (let i = 0; i < coords.length; i++) {
+          if (coords[i][1] <= -89.8) continue;
+          out.push([coords[i][0] * DEG2RAD, coords[i][1] * DEG2RAD]);
+        }
+        return out;
+      }
+      let prevLon = refLonRad + wrapRad(coords[0][0] * DEG2RAD - refLonRad);
+      out.push([prevLon, coords[0][1] * DEG2RAD]);
+      for (let i = 1; i < coords.length; i++) {
+        const rawLon = coords[i][0] * DEG2RAD;
+        const lon = prevLon + wrapRad(rawLon - prevLon);
+        out.push([lon, coords[i][1] * DEG2RAD]);
+        prevLon = lon;
+      }
+      return out;
+    }
+
+    /**
+     * Project all countries intact onto their assigned loop, and compute exact
+     * missing-space cutouts for every other loop they overlap.
+     * Also returns a spatial/code lookup table so cities, lakes, and rivers
+     * stay aligned on the exact same loop as their containing country.
+     */
+    function projectCountries(geojson) {
+      const countries = [];
+      const cutouts = [];
+      const countryByCode = Object.create(null);
+      const countrySpatial = []; // for point-in-country lookup of lakes & rivers
+      const features = geojson.features || [];
+
+      for (let fIdx = 0; fIdx < features.length; fIdx++) {
+        const feat = features[fIdx];
+        const props = feat.properties || {};
+        const name = props.ADMIN || props.NAME || props.SOVEREIGNT || `Country ${fIdx + 1}`;
+        const labelName = props.NAME || props.ADMIN || name;
+        const iso = props.ISO_A3 || props.ADM0_A3 || "";
+        const adm0 = props.ADM0_A3 || iso;
+        const mapColor = Number(props.MAPCOLOR7) || ((fIdx % 7) + 1);
+        const labelRank = Number(props.LABELRANK) || 5;
+        const popEst = Number(props.POP_EST) || 0;
+        const polygons = getFeaturePolygons(feat.geometry);
+        if (!polygons.length) continue;
+
+        const isAntarctica = name === "Antarctica" || iso === "ATA";
+
+        // 1. Area-weighted circular reference longitude & centroid
+        let totalArea = 0;
+        let sinSum = 0;
+        let cosSum = 0;
+        let latSum = 0;
+        let minLonDeg = Infinity, maxLonDeg = -Infinity, minLatDeg = Infinity, maxLatDeg = -Infinity;
+
+        for (const poly of polygons) {
+          const st = ringStats(poly[0]);
+          const w = Math.max(st.area, 1e-6);
+          totalArea += w;
+          const lr = st.lon * DEG2RAD;
+          sinSum += w * Math.sin(lr);
+          cosSum += w * Math.cos(lr);
+          latSum += w * st.lat;
+          for (const pt of poly[0]) {
+            if (pt[0] < minLonDeg) minLonDeg = pt[0];
+            if (pt[0] > maxLonDeg) maxLonDeg = pt[0];
+            if (pt[1] < minLatDeg) minLatDeg = pt[1];
+            if (pt[1] > maxLatDeg) maxLatDeg = pt[1];
+          }
+        }
+
+        const rawRefLonRad = isAntarctica ? centralLonRad : Math.atan2(sinSum, cosSum);
+        const refLonRad = centralLonRad + wrapRad(rawRefLonRad - centralLonRad);
+        const centroidLatRad = (latSum / totalArea) * DEG2RAD;
+
+        // 2. Unwrap polygons continuously around refLonRad
+        const unwrappedPolys = polygons.map(poly =>
+          poly.map(ring => unwrapRingToRad(ring, refLonRad, isAntarctica))
+        );
+
+        // 3. Assign country to a single loop k*
+        let assignedLoop;
+        const southPoleU = -slopeSign * halfL;
+        if (isAntarctica) {
+          assignedLoop = Math.round(southPoleU);
+        } else if (placementMode === "centroid") {
+          assignedLoop = nominalLoop(refLonRad, centroidLatRad);
+        } else {
+          const baseK = nominalLoop(refLonRad, centroidLatRad);
+          let bestK = baseK;
+          let bestArea = -1;
+          for (let dk = -2; dk <= 2; dk++) {
+            const k = baseK + dk;
+            let inStripArea = 0;
+            for (const poly of unwrappedPolys) {
+              const outerUV = poly[0].map(([lo, la]) => lonLatToUV(lo, la, k));
+              const clipped = clipPolygonUV(outerUV);
+              if (clipped.length >= 3) {
+                let a2 = 0;
+                for (let i = 0; i < clipped.length; i++) {
+                  const p0 = clipped[i];
+                  const p1 = clipped[(i + 1) % clipped.length];
+                  a2 += p0[0] * p1[1] - p1[0] * p0[1];
+                }
+                inStripArea += Math.abs(a2) * 0.5;
+              }
+            }
+            if (inStripArea > bestArea) {
+              bestArea = inStripArea;
+              bestK = k;
+            }
+          }
+          assignedLoop = bestK;
+        }
+
+        // 4. Project intact country onto assignedLoop
+        const projectedRings = [];
+        let vMin = Infinity;
+        let vMax = -Infinity;
+        let protrudes = false;
+
+        if (isAntarctica) {
+          // Project Antarctica seamlessly onto the South Pole isometric polar cap
+          // attached directly to the South Pole tip (southPoleU) of the spiral.
+          for (const poly of unwrappedPolys) {
+            for (let rIdx = 0; rIdx < poly.length; rIdx++) {
+              const ringRad = poly[rIdx];
+              if (ringRad.length < 3) continue;
+              const xyRing = ringRad.map(([lo, la]) => projectOnPolarCap(lo, la, southPoleU));
+              projectedRings.push(xyRing);
+            }
+          }
+        } else {
+          for (const poly of unwrappedPolys) {
+            for (let rIdx = 0; rIdx < poly.length; rIdx++) {
+              const ringRad = poly[rIdx];
+              if (rIdx === 0) {
+                for (let i = 0; i < ringRad.length; i++) {
+                  const uv = lonLatToUV(ringRad[i][0], ringRad[i][1], assignedLoop);
+                  if (uv[1] < vMin) vMin = uv[1];
+                  if (uv[1] > vMax) vMax = uv[1];
+                }
+              }
+              const denseRad = densifyLonLatRing(ringRad, 2.5 * DEG2RAD);
+              const xyRing = denseRad.map(([lo, la]) => lonLatToXY(lo, la, assignedLoop));
+              if (xyRing.length >= 3) {
+                projectedRings.push(xyRing);
+              }
+            }
+          }
+        }
+
+        // 5. Compute exact missing-space cutout on every other loop k != assignedLoop
+        const cutoutLoops = [];
+        if (!isAntarctica && (vMin < -1.0 || vMax > 1.0)) {
+          protrudes = true;
+          const sLo = Math.floor((vMin + 1.0) * 0.5);
+          const sHi = Math.ceil((vMax - 1.0) * 0.5);
+          const kLo = slopeSign === 1 ? assignedLoop + sLo : assignedLoop - sHi;
+          const kHi = slopeSign === 1 ? assignedLoop + sHi : assignedLoop - sLo;
+
+          for (let k = kLo; k <= kHi; k++) {
+            if (k === assignedLoop) continue;
+            const ghostRingsXY = [];
+            for (const poly of unwrappedPolys) {
+              const outerUV = poly[0].map(([lo, la]) => lonLatToUV(lo, la, k));
+              const clippedOuter = clipPolygonUV(outerUV);
+              if (clippedOuter.length >= 3) {
+                const outerRad = densifyLonLatRing(
+                  clippedOuter.map(([u, v]) => uvToLonLat(u, v, k)),
+                  2.5 * DEG2RAD
+                );
+                ghostRingsXY.push(outerRad.map(([lo, la]) => lonLatToXY(lo, la, k)));
+
+                for (let h = 1; h < poly.length; h++) {
+                  const holeUV = poly[h].map(([lo, la]) => lonLatToUV(lo, la, k));
+                  const clippedHole = clipPolygonUV(holeUV);
+                  if (clippedHole.length >= 3) {
+                    const holeRad = densifyLonLatRing(
+                      clippedHole.map(([u, v]) => uvToLonLat(u, v, k)),
+                      2.5 * DEG2RAD
+                    );
+                    ghostRingsXY.push(holeRad.map(([lo, la]) => lonLatToXY(lo, la, k)));
+                  }
+                }
+              }
+            }
+            if (ghostRingsXY.length > 0) {
+              cutoutLoops.push(k);
+              cutouts.push({
+                rings: ghostRingsXY,
+                countryName: name,
+                fromLoop: assignedLoop,
+                onLoop: k
+              });
+            }
+          }
+        }
+
+        if (projectedRings.length > 0) {
+          // Compute country label position on its exact assignedLoop
+          const lxDeg = typeof props.LABEL_X === "number" ? props.LABEL_X : (refLonRad * 180) / Math.PI;
+          const lyDeg = typeof props.LABEL_Y === "number" ? props.LABEL_Y : (centroidLatRad * 180) / Math.PI;
+          const labelLonRad = refLonRad + wrapRad(lxDeg * DEG2RAD - refLonRad);
+          const labelLatRad = clamp(lyDeg * DEG2RAD, -HALF_PI + 0.01, HALF_PI - 0.01);
+          const labelXY = isAntarctica
+            ? projectOnPolarCap(labelLonRad, -82 * DEG2RAD, southPoleU)
+            : lonLatToXY(labelLonRad, labelLatRad, assignedLoop);
+          const labelAngle = localTangentAngleDeg(labelLonRad, labelLatRad, assignedLoop, isAntarctica);
+
+          const meta = {
+            assignedLoop,
+            refLonRad,
+            isAntarctica
+          };
+          if (adm0) countryByCode[adm0] = meta;
+          if (iso) countryByCode[iso] = meta;
+          countryByCode[name.toLowerCase()] = meta;
+
+          if (!isAntarctica) {
+            countrySpatial.push({
+              minLon: minLonDeg,
+              maxLon: maxLonDeg,
+              minLat: minLatDeg,
+              maxLat: maxLatDeg,
+              polygons,
+              assignedLoop,
+              refLonRad
+            });
+          }
+
+          countries.push({
+            name,
+            labelName,
+            iso,
+            mapColor,
+            labelRank,
+            popEst,
+            areaScore: totalArea,
+            assignedLoop,
+            protrudes,
+            cutoutLoops,
+            labelXY,
+            labelAngle,
+            rings: projectedRings
+          });
+        }
+      }
+
+      function lookupCountryAt(lonDeg, latDeg) {
+        for (let i = 0; i < countrySpatial.length; i++) {
+          const cs = countrySpatial[i];
+          if (lonDeg < cs.minLon || lonDeg > cs.maxLon || latDeg < cs.minLat || latDeg > cs.maxLat) {
+            continue;
+          }
+          for (let p = 0; p < cs.polygons.length; p++) {
+            if (pointInRingDeg(lonDeg, latDeg, cs.polygons[p][0])) {
+              return cs;
+            }
+          }
+        }
+        return null;
+      }
+
+      return { countries, cutouts, countryByCode, lookupCountryAt };
+    }
+
+    /**
+     * Project Natural Earth lakes onto their containing country's loop (or nominalLoop).
+     */
+    function projectLakes(geojson, lookupCountryAt, maxScaleRank = 4) {
+      const lakes = [];
+      if (!geojson || !geojson.features) return lakes;
+
+      for (const feat of geojson.features) {
+        const props = feat.properties || {};
+        const rank = Number(props.scalerank ?? 0);
+        if (rank > maxScaleRank) continue;
+        const polygons = getFeaturePolygons(feat.geometry);
+        if (!polygons.length) continue;
+
+        const st = ringStats(polygons[0][0]);
+        const cMatch = lookupCountryAt ? lookupCountryAt(st.lon, st.lat) : null;
+        const refLonRad = cMatch
+          ? cMatch.refLonRad
+          : centralLonRad + wrapRad(st.lon * DEG2RAD - centralLonRad);
+        const k = cMatch
+          ? cMatch.assignedLoop
+          : nominalLoop(st.lon * DEG2RAD, st.lat * DEG2RAD);
+
+        const rings = [];
+        for (const poly of polygons) {
+          for (const ring of poly) {
+            const unwrapped = unwrapRingToRad(ring, refLonRad, false);
+            const dense = densifyLonLatRing(unwrapped, 2.0 * DEG2RAD);
+            const xy = dense.map(([lo, la]) => lonLatToXY(lo, la, k));
+            if (xy.length >= 3) rings.push(xy);
+          }
+        }
+        if (rings.length) {
+          lakes.push({ name: props.name || "", rings });
+        }
+      }
+      return lakes;
+    }
+
+    /**
+     * Project Natural Earth rivers onto their containing country's loop (or nominalLoop).
+     */
+    function projectRivers(geojson, lookupCountryAt, maxScaleRank = 4) {
+      const rivers = [];
+      if (!geojson || !geojson.features) return rivers;
+
+      for (const feat of geojson.features) {
+        const props = feat.properties || {};
+        const rank = Number(props.scalerank ?? 0);
+        if (rank > maxScaleRank) continue;
+        const geom = feat.geometry;
+        if (!geom) continue;
+        const lines = geom.type === "LineString"
+          ? [geom.coordinates]
+          : geom.type === "MultiLineString"
+            ? geom.coordinates
+            : [];
+        if (!lines.length) continue;
+
+        // Use midpoint of first segment to determine containing country & loop
+        const midLine = lines[0];
+        const midPt = midLine[Math.floor(midLine.length / 2)];
+        if (!midPt) continue;
+
+        const cMatch = lookupCountryAt ? lookupCountryAt(midPt[0], midPt[1]) : null;
+        const refLonRad = cMatch
+          ? cMatch.refLonRad
+          : centralLonRad + wrapRad(midPt[0] * DEG2RAD - centralLonRad);
+        const k = cMatch
+          ? cMatch.assignedLoop
+          : nominalLoop(midPt[0] * DEG2RAD, midPt[1] * DEG2RAD);
+
+        const projectedLines = [];
+        for (const coords of lines) {
+          if (coords.length < 2) continue;
+          const unwrapped = unwrapRingToRad(coords, refLonRad, false);
+          // Densify open polyline (do NOT close last->first!)
+          const dense = [];
+          const maxStep = 2.0 * DEG2RAD;
+          for (let i = 0; i < unwrapped.length - 1; i++) {
+            const a = unwrapped[i];
+            const b = unwrapped[i + 1];
+            dense.push(a);
+            const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / maxStep));
+            for (let s = 1; s < n; s++) {
+              const f = s / n;
+              dense.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]);
+            }
+          }
+          dense.push(unwrapped[unwrapped.length - 1]);
+          projectedLines.push(dense.map(([lo, la]) => lonLatToXY(lo, la, k)));
+        }
+
+        if (projectedLines.length) {
+          rivers.push({ name: props.name || "", rank, lines: projectedLines });
+        }
+      }
+      return rivers;
+    }
+
+    /**
+     * Project Natural Earth populated places (major cities & capitals) onto their
+     * country's exact assignedLoop so every city sits accurately inside its country.
+     */
+    function projectCities(geojson, countryByCode, maxCount = 85) {
+      const cities = [];
+      if (!geojson || !geojson.features) return cities;
+
+      const sorted = geojson.features
+        .filter(f => f.geometry && f.geometry.type === "Point")
+        .slice()
+        .sort((a, b) => {
+          const pa = a.properties || {};
+          const pb = b.properties || {};
+          const scoreA = (pa.worldcity ? 5e7 : 0) + (pa.adm0cap ? 8e6 : 0) + (Number(pa.pop_max) || 0);
+          const scoreB = (pb.worldcity ? 5e7 : 0) + (pb.adm0cap ? 8e6 : 0) + (Number(pb.pop_max) || 0);
+          return scoreB - scoreA;
+        });
+
+      const limit = Math.min(maxCount, sorted.length);
+      for (let i = 0; i < limit; i++) {
+        const feat = sorted[i];
+        const props = feat.properties || {};
+        const [lonDeg, latDeg] = feat.geometry.coordinates;
+        const name = props.name || props.nameascii || "";
+        if (!name) continue;
+
+        const code = props.adm0_a3 || "";
+        const admName = (props.adm0name || "").toLowerCase();
+        const cInfo = (countryByCode && (countryByCode[code] || countryByCode[admName])) || null;
+
+        let xy, angle;
+        if (cInfo && cInfo.isAntarctica) {
+          xy = projectOnPolarCap(lonDeg * DEG2RAD, latDeg * DEG2RAD, -slopeSign * halfL);
+          angle = 0;
+        } else if (cInfo) {
+          const lonRad = cInfo.refLonRad + wrapRad(lonDeg * DEG2RAD - cInfo.refLonRad);
+          const latRad = latDeg * DEG2RAD;
+          xy = lonLatToXY(lonRad, latRad, cInfo.assignedLoop);
+          angle = localTangentAngleDeg(lonRad, latRad, cInfo.assignedLoop, false);
+        } else {
+          const lonRad = centralLonRad + wrapRad(lonDeg * DEG2RAD - centralLonRad);
+          const latRad = latDeg * DEG2RAD;
+          const k = nominalLoop(lonRad, latRad);
+          xy = lonLatToXY(lonRad, latRad, k);
+          angle = localTangentAngleDeg(lonRad, latRad, k, false);
+        }
+
+        cities.push({
+          name,
+          isCapital: Boolean(props.adm0cap),
+          isWorldCity: Boolean(props.worldcity),
+          pop: Number(props.pop_max) || 0,
+          xy,
+          angle
+        });
+      }
+      return cities;
+    }
+
+    /**
+     * Project Natural Earth ocean & major sea labels onto the ocean strip.
+     */
+    function projectMarineLabels(geojson) {
+      const labels = [];
+      if (!geojson || !geojson.features) return labels;
+
+      for (const feat of geojson.features) {
+        const props = feat.properties || {};
+        const rawName = (props.name || "").trim();
+        if (!rawName) continue;
+        const polygons = getFeaturePolygons(feat.geometry);
+        if (!polygons.length) continue;
+
+        // Pick largest polygon ring for label placement
+        let best = null;
+        for (const poly of polygons) {
+          const st = ringStats(poly[0]);
+          if (!best || st.area > best.area) best = st;
+        }
+        if (!best) continue;
+
+        const lonRad = centralLonRad + wrapRad(best.lon * DEG2RAD - centralLonRad);
+        const latRad = clamp(best.lat * DEG2RAD, -HALF_PI + 0.08, HALF_PI - 0.08);
+        const k = nominalLoop(lonRad, latRad);
+        const xy = lonLatToXY(lonRad, latRad, k);
+        const angle = localTangentAngleDeg(lonRad, latRad, k, false);
+        const isOcean = /ocean/i.test(rawName);
+        const displayName = isOcean
+          ? rawName.toUpperCase()
+          : rawName;
+
+        labels.push({
+          name: displayName,
+          isOcean,
+          rank: Number(props.scalerank ?? 2),
+          xy,
+          angle
+        });
+      }
+      return labels;
+    }
+
+    return {
+      params: { loops, curvatureScale, centralLonRad, placementMode, rotationRad },
+      spiral,
+      lonLatToXY,
+      computeBounds,
+      buildOceanStripPolygon,
+      buildGraticule,
+      buildSpecialParallels,
+      projectCountries,
+      projectLakes,
+      projectRivers,
+      projectCities,
+      projectMarineLabels
+    };
+  }
+
+  global.EulerProjection = {
+    createProjection
+  };
+})(typeof window !== "undefined" ? window : globalThis);
