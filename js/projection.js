@@ -1548,9 +1548,9 @@
      */
     function buildOceanCompasses() {
       const spots = [
-        { name: "North Pacific", lon: -172.5, lat: 22.5 },
+        { name: "North Pacific", lon: -157.5, lat: 37.5 },
         { name: "South Pacific", lon: -157.5, lat: -37.5 },
-        { name: "Southern Ocean", lon: 112.5, lat: -52.5 }
+        { name: "Southern Ocean", lon: -157.5, lat: -57.5 }
       ];
       const compasses = [];
       for (const s of spots) {
