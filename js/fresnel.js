@@ -34,6 +34,7 @@
 
     const xs = new Float64Array(steps + 1);
     const ys = new Float64Array(steps + 1);
+    const ss = new Float64Array(steps + 1);
     const thetas = new Float64Array(steps + 1);
 
     function deriv(u, th) {
@@ -45,7 +46,7 @@
       const dth = curvatureScale * wLam * sphi * (1.0 + (wPhi * wPhi) / (vs * vs));
       const dx = vs * Math.cos(th);
       const dy = vs * Math.sin(th);
-      return [dth, dx, dy];
+      return [dth, dx, dy, vs];
     }
 
     for (let i = 0; i < steps; i++) {
@@ -59,10 +60,11 @@
       thetas[i + 1] = th0 + (du / 6) * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]);
       xs[i + 1] = xs[i] + (du / 6) * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]);
       ys[i + 1] = ys[i] + (du / 6) * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2]);
+      ss[i + 1] = ss[i] + (du / 6) * (k1[3] + 2 * k2[3] + 2 * k3[3] + k4[3]);
     }
 
     /**
-     * Sample the 2D unrolled centerline frame { x, y, theta, nx, ny } at any u in [-L/2, +L/2].
+     * Sample the 2D unrolled centerline frame { x, y, s, theta, tx, ty, nx, ny } at any u in [-L/2, +L/2].
      */
     function sample(u) {
       const sgn = u < 0 ? -1 : 1;
@@ -76,6 +78,7 @@
 
       const x = sgn * (f1 * xs[i0] + f * xs[i0 + 1]);
       const y = sgn * (f1 * ys[i0] + f * ys[i0 + 1]);
+      const s = sgn * (f1 * ss[i0] + f * ss[i0 + 1]);
       const theta = f1 * thetas[i0] + f * thetas[i0 + 1];
       const cosT = Math.cos(theta);
       const sinT = Math.sin(theta);
@@ -83,6 +86,7 @@
       return {
         x,
         y,
+        s,
         theta,
         tx: cosT,
         ty: sinT,

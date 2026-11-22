@@ -273,6 +273,164 @@
     }
 
     /**
+     * Exact perpendicular ocean-strip bounds [dNorth, dSouth] at spiral parameter u,
+     * shared by both buildOceanStripPolygon() and stripOccupancyFraction() so loop
+     * placement always matches the actual rendered ocean strip.
+     */
+    function stripBoundsAtU(u) {
+      const phiC = wPhi * u;
+      const cphi = Math.cos(phiC);
+      const vs = Math.hypot(absWPhi, wLam * cphi);
+      const cosPitch = (wLam * cphi) / vs;
+      const h = 0.5 * absWPhi * cosPitch;
+      const dNorth = Math.min(h, HALF_PI - phiC);
+      const dSouth = -Math.min(h, phiC + HALF_PI);
+      return [dNorth, dSouth];
+    }
+
+    /**
+     * Compute isometric strip coordinates [sCoord, dPerp, dNorth, dSouth] for a
+     * spherical point (lonRad, latRad) projected onto loop k.
+     */
+    function lonLatToStripSD(lonRad, latRad, k) {
+      const dlon = lonRad - centralLonRad;
+      const cLat = Math.cos(latRad);
+      const qx = cLat * Math.cos(dlon);
+      const qy = cLat * Math.sin(dlon);
+      const qz = Math.sin(latRad);
+      const uInit = k + dlon / TWO_PI;
+
+      let a = Math.max(-halfL, uInit - 0.08);
+      let b = Math.min(halfL, uInit + 0.08);
+      let uOpt;
+      if (b <= a + 1e-9) {
+        uOpt = clamp(uInit, -halfL, halfL);
+      } else {
+        const score = uVal => {
+          const phi = wPhi * uVal;
+          const lam = wLam * uVal;
+          const cp = Math.cos(phi);
+          return qx * cp * Math.cos(lam) + qy * cp * Math.sin(lam) + qz * Math.sin(phi);
+        };
+        let c = b - GOLDEN_INV * (b - a);
+        let d = a + GOLDEN_INV * (b - a);
+        let fc = score(c);
+        let fd = score(d);
+        for (let iter = 0; iter < 12; iter++) {
+          if (fc > fd) {
+            b = d;
+            d = c;
+            fd = fc;
+            c = b - GOLDEN_INV * (b - a);
+            fc = score(c);
+          } else {
+            a = c;
+            c = d;
+            fc = fd;
+            d = a + GOLDEN_INV * (b - a);
+            fd = score(d);
+          }
+        }
+        uOpt = 0.5 * (a + b);
+      }
+
+      const phi = wPhi * uOpt;
+      const lam = wLam * uOpt;
+      const cp = Math.cos(phi);
+      const sp = Math.sin(phi);
+      const cl = Math.cos(lam);
+      const sl = Math.sin(lam);
+      const px = cp * cl;
+      const py = cp * sl;
+      const pz = sp;
+      const dpx = -wPhi * sp * cl - wLam * cp * sl;
+      const dpy = -wPhi * sp * sl + wLam * cp * cl;
+      const dpz = wPhi * cp;
+      const vs = Math.hypot(dpx, dpy, dpz) || 1;
+      const tx = dpx / vs;
+      const ty = dpy / vs;
+      const tz = dpz / vs;
+      const nx = py * tz - pz * ty;
+      const ny = pz * tx - px * tz;
+      const nz = px * ty - py * tx;
+
+      const dotP = qx * px + qy * py + qz * pz;
+      const dotT = qx * tx + qy * ty + qz * tz;
+      const dotN = qx * nx + qy * ny + qz * nz;
+      const r = Math.hypot(dotT, dotN);
+      const rho = Math.atan2(r, dotP);
+      const sc = r > 1e-12 ? rho / r : 0;
+      const dTan = dotT * sc;
+      const dPerp = dotN * sc;
+      const [dNorth, dSouth] = stripBoundsAtU(uOpt);
+      const sCoord = spiral.sample(uOpt).s + dTan;
+      return [sCoord, dPerp, dNorth, dSouth];
+    }
+
+    /**
+     * Exact fraction of a polygon cluster's projected 2D area that lies inside
+     * the rendered ocean strip on loop k.
+     */
+    function stripOccupancyFraction(unwrappedPolys, k) {
+      const clipEdge = (poly, valFn) => {
+        if (!poly.length) return [];
+        const out = [];
+        let prev = poly[poly.length - 1];
+        let pv = valFn(prev);
+        for (let i = 0; i < poly.length; i++) {
+          const curr = poly[i];
+          const cv = valFn(curr);
+          if (cv >= 0) {
+            if (pv < 0) {
+              const t = pv / (pv - cv);
+              out.push([
+                prev[0] + (curr[0] - prev[0]) * t,
+                prev[1] + (curr[1] - prev[1]) * t,
+                prev[2] + (curr[2] - prev[2]) * t,
+                prev[3] + (curr[3] - prev[3]) * t
+              ]);
+            }
+            out.push(curr);
+          } else if (pv >= 0) {
+            const t = pv / (pv - cv);
+            out.push([
+              prev[0] + (curr[0] - prev[0]) * t,
+              prev[1] + (curr[1] - prev[1]) * t,
+              prev[2] + (curr[2] - prev[2]) * t,
+              prev[3] + (curr[3] - prev[3]) * t
+            ]);
+          }
+          prev = curr;
+          pv = cv;
+        }
+        return out;
+      };
+      const areaSD = poly => {
+        if (poly.length < 3) return 0;
+        let a2 = 0;
+        for (let i = 0; i < poly.length; i++) {
+          const p0 = poly[i];
+          const p1 = poly[(i + 1) % poly.length];
+          a2 += p0[0] * p1[1] - p1[0] * p0[1];
+        }
+        return Math.abs(a2) * 0.5;
+      };
+
+      let totalArea = 0;
+      let inStripArea = 0;
+      for (const poly of unwrappedPolys) {
+        const pts = poly[0].map(([lo, la]) => lonLatToStripSD(lo, la, k));
+        totalArea += areaSD(pts);
+        const clipped = clipEdge(
+          clipEdge(pts, p => p[2] - p[1]),
+          p => p[1] - p[3]
+        );
+        inStripArea += areaSD(clipped);
+      }
+      return totalArea > 1e-12 ? inStripArea / totalArea : 0;
+    }
+
+    /**
      * Generate the exact closed ocean strip polygon using exact perpendicular strip
      * half-width h(u) = (pi / 2L) * cos(pitch(u)), smoothly tapering to 0 at both poles
      * so there are no jagged polar wedges or self-overlapping tips.
@@ -284,14 +442,7 @@
 
       for (let i = 0; i <= steps; i++) {
         const u = -halfL + (loops * i) / steps;
-        const phiC = wPhi * u;
-        const cphi = Math.cos(phiC);
-        const vs = Math.hypot(absWPhi, wLam * cphi);
-        const cosPitch = (wLam * cphi) / vs;
-        const h = 0.5 * absWPhi * cosPitch;
-
-        const dNorth = Math.min(h, HALF_PI - phiC);
-        const dSouth = -Math.min(h, phiC + HALF_PI);
+        const [dNorth, dSouth] = stripBoundsAtU(u);
 
         const frame = spiral.sample(u);
         const nMx = frame.x + dNorth * frame.nx;
@@ -886,30 +1037,31 @@
             assignedLoop = nominalLoop(refLonRad, centroidLatRad);
           } else {
             const baseK = nominalLoop(refLonRad, centroidLatRad);
-            let bestK = baseK;
-            let bestArea = -1;
-            for (let dk = -2; dk <= 2; dk++) {
-              const k = baseK + dk;
-              let inStripArea = 0;
-              for (const poly of unwrappedPolys) {
-                const outerUV = poly[0].map(([lo, la]) => lonLatToUV(lo, la, k));
-                const clipped = clipPolygonUV(outerUV);
-                if (clipped.length >= 3) {
-                  let a2 = 0;
-                  for (let i = 0; i < clipped.length; i++) {
-                    const p0 = clipped[i];
-                    const p1 = clipped[(i + 1) % clipped.length];
-                    a2 += p0[0] * p1[1] - p1[0] * p0[1];
-                  }
-                  inStripArea += Math.abs(a2) * 0.5;
-                }
-              }
-              if (inStripArea > bestArea) {
-                bestArea = inStripArea;
-                bestK = k;
+            // Quick check: if all vertices lie well inside baseK's strip, no need to test neighbors
+            let baseVMin = Infinity;
+            let baseVMax = -Infinity;
+            for (const poly of unwrappedPolys) {
+              for (const [lo, la] of poly[0]) {
+                const v = lonLatToUV(lo, la, baseK)[1];
+                if (v < baseVMin) baseVMin = v;
+                if (v > baseVMax) baseVMax = v;
               }
             }
-            assignedLoop = bestK;
+            if (baseVMin >= -0.75 && baseVMax <= 0.75) {
+              assignedLoop = baseK;
+            } else {
+              let bestK = baseK;
+              let bestFrac = -1;
+              for (let dk = -2; dk <= 2; dk++) {
+                const k = baseK + dk;
+                const frac = stripOccupancyFraction(unwrappedPolys, k);
+                if (frac > bestFrac + 1e-6) {
+                  bestFrac = frac;
+                  bestK = k;
+                }
+              }
+              assignedLoop = bestFrac > 0 ? bestK : baseK;
+            }
           }
 
           // 4. Project intact cluster onto assignedLoop (using cluster's uAnchor for smooth polar protrusions)
