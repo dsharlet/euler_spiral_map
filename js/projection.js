@@ -392,7 +392,7 @@
             geoPts.push([lam, latDeg * DEG2RAD]);
           }
           const label = lonDeg === 0 ? "0°" : lonDeg === -180 ? "180°" : `${Math.abs(lonDeg)}°${lonDeg > 0 ? "E" : "W"}`;
-          const kind = lonDeg === 0 ? "prime" : "meridian";
+          const kind = (lonDeg === 0 || lonDeg === -180) ? "prime" : "meridian";
           lines.push(...traceObliqueCurve(geoPts, kind, lonDeg, label));
         }
         return lines;
@@ -505,7 +505,7 @@
               pts.push(projectNearU(centralLonRad + dLon, phi, uMer));
             }
           }
-          lines.push({ pts, kind: lonDeg === 0 ? "prime" : "meridian", deg: lonDeg, label, opacity });
+          lines.push({ pts, kind: (lonDeg === 0 || lonDeg === -180) ? "prime" : "meridian", deg: lonDeg, label, opacity });
         }
       }
 
