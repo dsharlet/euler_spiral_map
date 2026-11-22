@@ -347,7 +347,7 @@
     const sinA = Math.sin(rad);
 
     // 1. Subtle denser band of faint pinpoint stars
-    const mwStarCount = Math.round(1040 * density);
+    const mwStarCount = Math.round(2080 * density);
     elems.push(`    <g id="milky-way-stars">`);
     for (let i = 0; i < mwStarCount; i++) {
       const u1 = Math.max(1e-6, rng());
@@ -366,7 +366,7 @@
     elems.push(`    </g>`);
 
     // 2. Full-sky field stars
-    const fieldStarCount = Math.round(1120 * density);
+    const fieldStarCount = Math.round(2240 * density);
     elems.push(`    <g id="field-stars">`);
     for (let i = 0; i < fieldStarCount; i++) {
       const sx = rng() * width;
@@ -379,7 +379,7 @@
     elems.push(`    </g>`);
 
     // 3. Brighter stars (clean circular points)
-    const heroCount = Math.round(44 * density);
+    const heroCount = Math.round(88 * density);
     elems.push(`    <g id="bright-stars">`);
     for (let i = 0; i < heroCount; i++) {
       const sx = (0.04 + rng() * 0.92) * width;
