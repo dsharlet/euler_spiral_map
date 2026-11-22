@@ -668,45 +668,115 @@
     }
 
     /**
-     * Single-linkage clustering of a MultiPolygon's parts by 3D spherical distance
-     * between polygon centroids (default 25 deg). Keeps contiguous nations & archipelagos
-     * (Canada, Indonesia, Japan, France+Corsica, etc.) intact as one group while separating
-     * trans-oceanic overseas territories (e.g. French Guiana, Hawaii, Easter Island) so each
-     * lands cleanly on its own local loop.
+     * Cluster closely adjacent polygons (e.g. islands separated by a narrow strait
+     * like Cook Strait in New Zealand, Japan's main islands, Italy + Sicily) while
+     * limiting latitude span so stepping-stone archipelagos (like northern Canada's
+     * Arctic islands) do not daisy-chain across multiple spiral loops.
      */
-    function clusterPolygons(polygons, thresholdDeg = 25.0) {
-      if (polygons.length <= 1) return [polygons];
-      const cosThresh = Math.cos(thresholdDeg * DEG2RAD);
-      const vecs = polygons.map(poly => {
-        const st = ringStats(poly[0]);
-        const lo = st.lon * DEG2RAD;
-        const la = st.lat * DEG2RAD;
-        const cl = Math.cos(la);
-        return [cl * Math.cos(lo), cl * Math.sin(lo), Math.sin(la)];
-      });
-      const visited = new Uint8Array(polygons.length);
-      const clusters = [];
-      for (let i = 0; i < polygons.length; i++) {
-        if (visited[i]) continue;
-        visited[i] = 1;
-        const queue = [i];
-        const group = [];
-        while (queue.length) {
-          const cur = queue.pop();
-          group.push(polygons[cur]);
-          const vc = vecs[cur];
-          for (let j = 0; j < polygons.length; j++) {
-            if (visited[j]) continue;
-            const vj = vecs[j];
-            if (vc[0] * vj[0] + vc[1] * vj[1] + vc[2] * vj[2] >= cosThresh) {
-              visited[j] = 1;
-              queue.push(j);
+    function clusterPolygons(polygons, maxGapDeg = 0.75, maxSpanDeg = 15.0) {
+      const n = polygons.length;
+      if (n <= 1) return [polygons];
+
+      const bboxes = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const ring = polygons[i][0];
+        let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
+        for (let k = 0; k < ring.length; k++) {
+          const lo = ring[k][0], la = ring[k][1];
+          if (lo < minLon) minLon = lo;
+          if (lo > maxLon) maxLon = lo;
+          if (la < minLat) minLat = la;
+          if (la > maxLat) maxLat = la;
+        }
+        bboxes[i] = [minLon, maxLon, minLat, maxLat];
+      }
+
+      const maxGapSq = maxGapDeg * maxGapDeg;
+      const edges = [];
+      for (let i = 0; i < n; i++) {
+        const bi = bboxes[i];
+        const ri = polygons[i][0];
+        for (let j = i + 1; j < n; j++) {
+          const bj = bboxes[j];
+          let dLonBox = Math.max(0, Math.max(bi[0] - bj[1], bj[0] - bi[1]));
+          if (dLonBox > 180) dLonBox = Math.max(0, 360 - dLonBox);
+          const dLatBox = Math.max(0, Math.max(bi[2] - bj[3], bj[2] - bi[3]));
+          const avgLatRad = 0.25 * (bi[2] + bi[3] + bj[2] + bj[3]) * DEG2RAD;
+          const cosLat = Math.cos(avgLatRad);
+          if (dLonBox * cosLat * (dLonBox * cosLat) + dLatBox * dLatBox > maxGapSq) continue;
+
+          // Compute exact minimum vertex-to-vertex angular distance (degrees)
+          const rj = polygons[j][0];
+          let bestSq = Infinity;
+          for (let a = 0; a < ri.length; a++) {
+            const ax = ri[a][0], ay = ri[a][1];
+            for (let b = 0; b < rj.length; b++) {
+              let dl = Math.abs(ax - rj[b][0]);
+              if (dl > 180) dl = 360 - dl;
+              const dx = dl * cosLat;
+              const dy = ay - rj[b][1];
+              const d2 = dx * dx + dy * dy;
+              if (d2 < bestSq) bestSq = d2;
             }
           }
+          if (bestSq <= maxGapSq) {
+            edges.push([bestSq, i, j]);
+          }
         }
-        clusters.push(group);
       }
-      return clusters;
+
+      edges.sort((a, b) => a[0] - b[0]);
+
+      const parent = new Int32Array(n);
+      const latLo = new Float64Array(n);
+      const latHi = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        parent[i] = i;
+        latLo[i] = bboxes[i][2];
+        latHi[i] = bboxes[i][3];
+      }
+      const find = x => {
+        while (parent[x] !== x) {
+          parent[x] = parent[parent[x]];
+          x = parent[x];
+        }
+        return x;
+      };
+
+      for (let e = 0; e < edges.length; e++) {
+        const ri = find(edges[e][1]);
+        const rj = find(edges[e][2]);
+        if (ri === rj) continue;
+        const nlo = Math.min(latLo[ri], latLo[rj]);
+        const nhi = Math.max(latHi[ri], latHi[rj]);
+        const spanI = latHi[ri] - latLo[ri];
+        const spanJ = latHi[rj] - latLo[rj];
+        if (nhi - nlo <= maxSpanDeg) {
+          parent[ri] = rj;
+          latLo[rj] = nlo;
+          latHi[rj] = nhi;
+        } else if (spanI > maxSpanDeg && nlo >= latLo[ri] - 1.5 && nhi <= latHi[ri] + 1.5) {
+          parent[rj] = ri;
+          latLo[ri] = nlo;
+          latHi[ri] = nhi;
+        } else if (spanJ > maxSpanDeg && nlo >= latLo[rj] - 1.5 && nhi <= latHi[rj] + 1.5) {
+          parent[ri] = rj;
+          latLo[rj] = nlo;
+          latHi[rj] = nhi;
+        }
+      }
+
+      const groupMap = new Map();
+      for (let i = 0; i < n; i++) {
+        const root = find(i);
+        let arr = groupMap.get(root);
+        if (!arr) {
+          arr = [];
+          groupMap.set(root, arr);
+        }
+        arr.push(polygons[i]);
+      }
+      return Array.from(groupMap.values());
     }
 
     /**
@@ -738,10 +808,10 @@
 
         const isAntarctica = name === "Antarctica" || iso === "ATA";
         const usePolarCap = isAntarctica && !isOblique;
-        // Place each disconnected polygon (island / mainland) independently on the loop
-        // that best covers it so islands (e.g. northern Canada's Arctic Archipelago) sit
-        // cleanly inside their own ocean strip rather than floating in the gap between spirals.
-        const polyClusters = usePolarCap ? [allPolygons] : allPolygons.map(p => [p]);
+        // Group closely adjacent islands (e.g. New Zealand's North & South Islands) while
+        // keeping distant archipelagos (e.g. northern Canada's Arctic islands) independent
+        // so they land cleanly on their own local ocean strip.
+        const polyClusters = usePolarCap ? [allPolygons] : clusterPolygons(allPolygons, 0.75, 15.0);
 
         // Identify the primary (largest-area) polygon so only it receives the country label
         const clusterAreas = polyClusters.map(cl =>
