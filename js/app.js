@@ -358,8 +358,8 @@
       const sx = bandCx + lx * cosA - ly * sinA;
       const sy = bandCy + lx * sinA + ly * cosA;
       if (sx < 0 || sx > width || sy < 0 || sy > height) continue;
-      const r = (0.26 + Math.pow(rng(), 2.8) * 0.85) * unitScale;
-      const op = (0.22 + Math.pow(rng(), 1.6) * 0.65).toFixed(2);
+      const r = (0.13 + Math.pow(rng(), 2.8) * 0.425) * unitScale;
+      const op = (0.48 + Math.pow(rng(), 1.2) * 0.50).toFixed(2);
       const col = starColors[(rng() * starColors.length) | 0];
       elems.push(`      <circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="${r.toFixed(2)}" fill="${col}" opacity="${op}" />`);
     }
@@ -371,8 +371,8 @@
     for (let i = 0; i < fieldStarCount; i++) {
       const sx = rng() * width;
       const sy = rng() * height;
-      const r = (0.30 + Math.pow(rng(), 3.2) * 1.15) * unitScale;
-      const op = (0.25 + Math.pow(rng(), 1.4) * 0.72).toFixed(2);
+      const r = (0.15 + Math.pow(rng(), 3.2) * 0.575) * unitScale;
+      const op = (0.52 + Math.pow(rng(), 1.1) * 0.48).toFixed(2);
       const col = starColors[(rng() * starColors.length) | 0];
       elems.push(`      <circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="${r.toFixed(2)}" fill="${col}" opacity="${op}" />`);
     }
@@ -385,8 +385,8 @@
       const sx = (0.04 + rng() * 0.92) * width;
       const sy = (0.04 + rng() * 0.92) * height;
       const col = starColors[(rng() * starColors.length) | 0];
-      const coreR = (0.95 + rng() * 0.70) * unitScale;
-      elems.push(`      <circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="${coreR.toFixed(2)}" fill="${col}" opacity="0.94" />`);
+      const coreR = (0.475 + rng() * 0.35) * unitScale;
+      elems.push(`      <circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="${coreR.toFixed(2)}" fill="${col}" opacity="1" />`);
     }
     elems.push(`    </g>`);
 
