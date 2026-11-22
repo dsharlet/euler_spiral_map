@@ -141,6 +141,8 @@
       placementMode: $("placement-mode").value,
       invertSlope: $("invert-slope").checked,
       curvatureScale: parseFloat($("curvature-scale").value),
+      poleLat: parseFloat($("pole-lat").value),
+      poleLon: parseFloat($("pole-lon").value),
       centralLon: parseFloat($("central-lon").value),
       rotation: parseFloat($("rotation").value),
       mapScale: parseFloat($("map-scale").value),
@@ -1205,6 +1207,9 @@
       $("loops-val").textContent = parseFloat($("loops").value).toFixed(1);
       const cs = Math.round(parseFloat($("curvature-scale").value) * 100);
       $("curvature-scale-val").textContent = cs === 100 ? "100% (Exact)" : `${cs}%`;
+      $("pole-lat-val").textContent = `${$("pole-lat").value}°N`;
+      const plon = parseInt($("pole-lon").value, 10);
+      $("pole-lon-val").textContent = plon === 0 ? "0°" : `${Math.abs(plon)}°${plon > 0 ? "E" : "W"}`;
       $("central-lon-val").textContent = `${$("central-lon").value}°`;
       $("rotation-val").textContent = `${$("rotation").value}°`;
       $("map-scale-val").textContent = `${Math.round(parseFloat($("map-scale").value) * 100)}%`;
@@ -1214,9 +1219,29 @@
       $("star-density-val").textContent = `${Math.round(parseFloat($("star-density").value) * 100)}%`;
     };
 
-    const rangeIds = ["loops", "curvature-scale", "central-lon", "rotation", "map-scale", "border-width", "graticule-width", "label-scale", "star-density"];
+    const POLE_PRESETS = {
+      geographic: { poleLat: 90, poleLon: 0, centralLon: 90, invertSlope: true },
+      "ocean-1": { poleLat: 50, poleLon: -165, centralLon: -100, invertSlope: true },
+      "ocean-2": { poleLat: 30, poleLon: 150, centralLon: 0, invertSlope: false }
+    };
+
+    $("pole-preset").addEventListener("change", () => {
+      const preset = POLE_PRESETS[$("pole-preset").value];
+      if (!preset) return;
+      $("pole-lat").value = preset.poleLat;
+      $("pole-lon").value = preset.poleLon;
+      $("central-lon").value = preset.centralLon;
+      $("invert-slope").checked = preset.invertSlope;
+      syncReadouts();
+      scheduleRender(15);
+    });
+
+    const rangeIds = ["loops", "curvature-scale", "pole-lat", "pole-lon", "central-lon", "rotation", "map-scale", "border-width", "graticule-width", "label-scale", "star-density"];
     for (const id of rangeIds) {
       $(id).addEventListener("input", () => {
+        if (id === "pole-lat" || id === "pole-lon") {
+          $("pole-preset").value = parseFloat($("pole-lat").value) >= 90 ? "geographic" : "custom";
+        }
         syncReadouts();
         scheduleRender(50);
       });

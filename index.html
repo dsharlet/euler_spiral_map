@@ -64,6 +64,33 @@
           </div>
 
           <div class="control">
+            <label for="pole-preset">Spiral Poles</label>
+            <select id="pole-preset">
+              <option value="geographic" selected>Geographic Poles (90°N / 90°S)</option>
+              <option value="ocean-1">Ocean-Optimized #1 (86.4% ocean)</option>
+              <option value="ocean-2">Ocean-Optimized #2 (85.9% ocean)</option>
+              <option value="custom">Custom Oblique Poles</option>
+            </select>
+          </div>
+
+          <div class="control-row">
+            <div class="control">
+              <div class="control-head">
+                <label for="pole-lat">Pole Lat</label>
+                <span class="val" id="pole-lat-val">90°N</span>
+              </div>
+              <input type="range" id="pole-lat" min="0" max="90" step="1" value="90" />
+            </div>
+            <div class="control">
+              <div class="control-head">
+                <label for="pole-lon">Pole Lon</label>
+                <span class="val" id="pole-lon-val">0°</span>
+              </div>
+              <input type="range" id="pole-lon" min="-180" max="180" step="5" value="0" />
+            </div>
+          </div>
+
+          <div class="control">
             <div class="control-head">
               <label for="central-lon">Central Longitude</label>
               <span class="val" id="central-lon-val">90°</span>
