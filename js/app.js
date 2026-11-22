@@ -10,21 +10,35 @@
       id: "classic-atlas",
       name: "Classic Atlas",
       bg: "#f6f1e7",
-      ocean: "#cad8e3",
+      ocean: "#a8cbe6",
       land: "#c97b52",
       border: "#3d352e",
-      graticule: "#6e8699",
+      graticule: "#527ca0",
       cutout: "#8c7a6b",
-      water: "#5a87a8",
+      water: "#3f78a8",
       label: "#241e18",
       city: "#1e1a16",
       titleColor: "#2c241d"
     },
     {
+      id: "cosmic-atlas",
+      name: "Cosmic Atlas",
+      bg: "#070b16",
+      ocean: "#152642",
+      land: "#c89e68",
+      border: "#261e16",
+      graticule: "#4c6b96",
+      cutout: "#8c7a5b",
+      water: "#3d6a99",
+      label: "#f5ecd8",
+      city: "#fff5de",
+      titleColor: "#f0e4c8"
+    },
+    {
       id: "midnight-gold",
       name: "Midnight Gold",
-      bg: "#0f141e",
-      ocean: "#1a2538",
+      bg: "#0b101b",
+      ocean: "#182438",
       land: "#d6ad60",
       border: "#0f141e",
       graticule: "#3c4f70",
@@ -37,8 +51,8 @@
     {
       id: "blueprint",
       name: "Blueprint",
-      bg: "#163554",
-      ocean: "#1e4770",
+      bg: "#102842",
+      ocean: "#1b4066",
       land: "#eef5fb",
       border: "#163554",
       graticule: "#5c8bb8",
@@ -75,20 +89,6 @@
       label: "#1a2620",
       city: "#16211b",
       titleColor: "#24332b"
-    },
-    {
-      id: "monochrome",
-      name: "Ink & Paper",
-      bg: "#ffffff",
-      ocean: "#e6e8ec",
-      land: "#22252a",
-      border: "#ffffff",
-      graticule: "#a3aab5",
-      cutout: "#555c66",
-      water: "#6d7480",
-      label: "#f2f4f7",
-      city: "#ffffff",
-      titleColor: "#181a1e"
     }
   ];
 
@@ -130,16 +130,31 @@
       label: $("color-label").value,
       city: $("color-city").value,
       borderWidth: parseFloat($("border-width").value),
+      graticuleWidth: parseFloat($("graticule-width").value),
+      showStars: $("show-stars").checked,
+      starDensity: parseFloat($("star-density").value),
+      colorByContinent: $("color-by-continent").checked,
+      continentColors: {
+        "North America": $("color-cont-na").value,
+        "South America": $("color-cont-sa").value,
+        "Europe": $("color-cont-eu").value,
+        "Africa": $("color-cont-af").value,
+        "Asia": $("color-cont-as").value,
+        "Oceania": $("color-cont-oc").value,
+        "Antarctica": $("color-cont-an").value
+      },
       varyLand: $("vary-land").checked,
       showCountryLabels: $("show-country-labels").checked,
       showCities: $("show-cities").checked,
       cityDensity: parseInt($("city-density").value, 10),
+      showStateBorders: $("show-state-borders").checked,
       showLakes: $("show-lakes").checked,
       showRivers: $("show-rivers").checked,
       showOceans: $("show-oceans").checked,
       showTropics: $("show-tropics").checked,
       labelScale: parseFloat($("label-scale").value),
       showGraticule: $("show-graticule").checked,
+      showGraticuleLabels: $("show-graticule-labels").checked,
       graticuleStep: parseInt($("graticule-step").value, 10),
       showStripEdge: $("show-strip-edge").checked,
       showCutoutOutline: $("show-cutout-outline").checked,
@@ -153,27 +168,29 @@
   }
 
   /**
-   * Subtle tonal variation around a base hex color for MAPCOLOR7 (1..7).
+   * Distinct tonal shade variation around a base hex color for MAPCOLOR7 (1..7)
+   * so neighboring countries in the same continent are clearly differentiated
+   * while remaining unmistakably in the same color family.
    */
   function varyHexColor(hex, index) {
     const clean = hex.replace("#", "");
     const r = parseInt(clean.slice(0, 2), 16);
     const g = parseInt(clean.slice(2, 4), 16);
     const b = parseInt(clean.slice(4, 6), 16);
-    // Gentle lightness offsets from -11% to +11%
-    const offsets = [-22, -12, -4, 4, 12, 20, -16];
-    const delta = offsets[(index - 1) % offsets.length] || 0;
+    const factors = [0.78, 0.88, 0.96, 1.04, 1.12, 1.22, 0.83];
+    const f = factors[(index - 1) % factors.length] || 1.0;
     const clampByte = v => Math.max(0, Math.min(255, Math.round(v)));
-    const nr = clampByte(r + delta);
-    const ng = clampByte(g + delta * 0.92);
-    const nb = clampByte(b + delta * 0.85);
+    const nr = clampByte(r * f);
+    const ng = clampByte(g * f);
+    const nb = clampByte(b * f);
     return `#${nr.toString(16).padStart(2, "0")}${ng.toString(16).padStart(2, "0")}${nb.toString(16).padStart(2, "0")}`;
   }
 
   /**
-   * Pick a high-contrast title color based on background luminance.
+   * Pick a high-contrast title color based on background luminance (always luminous over stars).
    */
-  function getTitleColor(bgHex) {
+  function getTitleColor(bgHex, showStars) {
+    if (showStars) return "#f0e4c8";
     const theme = THEMES.find(t => t.id === activeThemeId);
     if (theme && theme.bg.toLowerCase() === bgHex.toLowerCase()) {
       return theme.titleColor;
@@ -214,6 +231,142 @@
   }
 
   /**
+   * Wrap a multi-word label into visually balanced lines when it exceeds maxChars.
+   */
+  function wrapLabelLines(text, maxChars = 12) {
+    const words = text.trim().split(/\s+/);
+    if (words.length <= 1 || text.length <= maxChars) return [text.trim()];
+
+    // Target balanced line count based on total length
+    const targetLines = Math.min(words.length, Math.max(2, Math.ceil(text.length / maxChars)));
+    const targetWidth = text.length / targetLines;
+
+    const lines = [];
+    let current = words[0];
+    for (let i = 1; i < words.length; i++) {
+      const next = `${current} ${words[i]}`;
+      const remainingWords = words.length - i;
+      const linesLeft = targetLines - lines.length;
+      if (
+        lines.length < targetLines - 1 &&
+        (next.length > maxChars || (current.length >= targetWidth * 0.72 && remainingWords >= linesLeft))
+      ) {
+        lines.push(current);
+        current = words[i];
+      } else {
+        current = next;
+      }
+    }
+    if (current) lines.push(current);
+    return lines;
+  }
+
+  /**
+   * Format single- or multi-line SVG <text> element vertically centered at (x, y).
+   */
+  function buildTextElement(indent, x, y, linesArr, fontSize, extraAttrs = "") {
+    const xStr = x.toFixed(1);
+    const fsStr = fontSize.toFixed(1);
+    if (linesArr.length <= 1) {
+      return `${indent}<text x="${xStr}" y="${y.toFixed(1)}" font-size="${fsStr}"${extraAttrs}>${escapeXml(linesArr[0] || "")}</text>`;
+    }
+    const lineH = fontSize * 1.15;
+    const startY = y - ((linesArr.length - 1) * lineH) * 0.5;
+    const tspans = linesArr.map((ln, idx) => {
+      const dy = idx === 0 ? "0" : lineH.toFixed(1);
+      return `<tspan x="${xStr}" dy="${dy}">${escapeXml(ln)}</tspan>`;
+    }).join("");
+    return `${indent}<text x="${xStr}" y="${startY.toFixed(1)}" font-size="${fsStr}"${extraAttrs}>${tspans}</text>`;
+  }
+
+  /**
+   * Deterministic seeded PRNG (Mulberry32) so the starfield & Milky Way are
+   * identical between live preview and high-resolution SVG export.
+   */
+  function createRng(seed) {
+    let a = seed >>> 0;
+    return function () {
+      a |= 0;
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /**
+   * Generate a pure-vector starfield on a solid deep blue-black background
+   * (zero gradients or blur filters — 100% banding-free at any print size).
+   */
+  function buildCosmicBackground(width, height, baseBg, density, unitScale) {
+    const rng = createRng(421907);
+    const defs = [];
+    const elems = [];
+
+    elems.push(`  <g id="background">`);
+    elems.push(`    <rect x="0" y="0" width="${width}" height="${height}" fill="${baseBg}" />`);
+
+    const bandAngle = -28; // degrees
+    const bandCx = width * 0.52;
+    const bandCy = height * 0.48;
+    const diag = Math.hypot(width, height);
+
+    // Spectral star palette
+    const starColors = ["#ffffff", "#e8f1ff", "#d4e6ff", "#fff6e5", "#ffe4b8", "#c5dbff"];
+
+    const rad = (bandAngle * Math.PI) / 180;
+    const cosA = Math.cos(rad);
+    const sinA = Math.sin(rad);
+
+    // 1. Subtle denser band of faint pinpoint stars
+    const mwStarCount = Math.round(520 * density);
+    elems.push(`    <g id="milky-way-stars">`);
+    for (let i = 0; i < mwStarCount; i++) {
+      const u1 = Math.max(1e-6, rng());
+      const u2 = rng();
+      const gauss = Math.sqrt(-2.0 * Math.log(u1)) * Math.cos(2.0 * Math.PI * u2);
+      const lx = (rng() - 0.5) * diag * 1.15;
+      const ly = gauss * height * 0.11;
+      const sx = bandCx + lx * cosA - ly * sinA;
+      const sy = bandCy + lx * sinA + ly * cosA;
+      if (sx < 0 || sx > width || sy < 0 || sy > height) continue;
+      const r = (0.26 + Math.pow(rng(), 2.8) * 0.85) * unitScale;
+      const op = (0.22 + Math.pow(rng(), 1.6) * 0.65).toFixed(2);
+      const col = starColors[(rng() * starColors.length) | 0];
+      elems.push(`      <circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="${r.toFixed(2)}" fill="${col}" opacity="${op}" />`);
+    }
+    elems.push(`    </g>`);
+
+    // 2. Full-sky field stars
+    const fieldStarCount = Math.round(560 * density);
+    elems.push(`    <g id="field-stars">`);
+    for (let i = 0; i < fieldStarCount; i++) {
+      const sx = rng() * width;
+      const sy = rng() * height;
+      const r = (0.30 + Math.pow(rng(), 3.2) * 1.15) * unitScale;
+      const op = (0.25 + Math.pow(rng(), 1.4) * 0.72).toFixed(2);
+      const col = starColors[(rng() * starColors.length) | 0];
+      elems.push(`      <circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="${r.toFixed(2)}" fill="${col}" opacity="${op}" />`);
+    }
+    elems.push(`    </g>`);
+
+    // 3. Brighter stars (clean circular points)
+    const heroCount = Math.round(22 * density);
+    elems.push(`    <g id="bright-stars">`);
+    for (let i = 0; i < heroCount; i++) {
+      const sx = (0.04 + rng() * 0.92) * width;
+      const sy = (0.04 + rng() * 0.92) * height;
+      const col = starColors[(rng() * starColors.length) | 0];
+      const coreR = (0.95 + rng() * 0.70) * unitScale;
+      elems.push(`      <circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="${coreR.toFixed(2)}" fill="${col}" opacity="0.94" />`);
+    }
+    elems.push(`    </g>`);
+
+    elems.push(`  </g>`);
+    return { defs, elems };
+  }
+
+  /**
    * Build the complete standalone SVG markup (used for both live preview and SVG export!).
    */
   function buildSvgMarkup(state, renderData, options = {}) {
@@ -225,6 +378,7 @@
       specialParallels,
       countries,
       cutouts,
+      stateBorders,
       lakes,
       rivers,
       cities,
@@ -254,17 +408,18 @@
     // Stroke weights & typography scaled cleanly to canvas size
     const unitScale = Math.min(width, height) / 1000;
     const lblScale = unitScale * (state.labelScale || 1.0);
-    const borderW = (state.borderWidth * unitScale).toFixed(2);
-    const gratW = (0.45 * unitScale).toFixed(2);
-    const gratStrongW = (0.85 * unitScale).toFixed(2);
-    const tropicW = (0.65 * unitScale).toFixed(2);
-    const tropicDash = `${(4.5 * unitScale).toFixed(1)},${(3.2 * unitScale).toFixed(1)}`;
-    const stripEdgeW = (0.85 * unitScale).toFixed(2);
-    const cutoutW = (0.65 * unitScale).toFixed(2);
-    const cutoutDash = `${(3.2 * unitScale).toFixed(1)},${(2.4 * unitScale).toFixed(1)}`;
-    const riverW = (0.75 * unitScale).toFixed(2);
-    const lakeStrokeW = (0.45 * unitScale).toFixed(2);
-    const haloW = (2.2 * lblScale).toFixed(2);
+    const borderW = (state.borderWidth * unitScale).toFixed(3);
+    const gw = state.graticuleWidth || 0.25;
+    const gratW = (gw * unitScale).toFixed(3);
+    const gratStrongW = (gw * 1.65 * unitScale).toFixed(3);
+    const tropicW = (gw * 1.25 * unitScale).toFixed(3);
+    const tropicDash = `${(3.8 * unitScale).toFixed(1)},${(2.8 * unitScale).toFixed(1)}`;
+    const stripEdgeW = (gw * 1.55 * unitScale).toFixed(3);
+    const cutoutW = (gw * 1.25 * unitScale).toFixed(3);
+    const cutoutDash = `${(2.8 * unitScale).toFixed(1)},${(2.2 * unitScale).toFixed(1)}`;
+    const riverW = (0.55 * unitScale).toFixed(2);
+    const lakeStrokeW = (0.35 * unitScale).toFixed(2);
+    const haloW = (1.15 * lblScale).toFixed(2);
 
     // Pick readable halo color for land labels (contrasting with label text)
     const labelClean = state.label.replace("#", "");
@@ -302,11 +457,16 @@
       return true;
     }
 
+    const cosmic = state.showStars
+      ? buildCosmicBackground(width, height, "#070b16", state.starDensity || 1.0, unitScale)
+      : null;
+
     const lines = [];
     lines.push(
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">`
     );
     lines.push("  <defs>");
+    if (cosmic) lines.push(...cosmic.defs);
     lines.push(`    <clipPath id="${clipId}">`);
     lines.push(`      <path d="${oceanPathD}" />`);
     lines.push("    </clipPath>");
@@ -320,10 +480,14 @@
     lines.push("    </mask>");
     lines.push("  </defs>");
 
-    // Layer 1: Background Paper
-    lines.push(`  <g id="background">`);
-    lines.push(`    <rect x="0" y="0" width="${width}" height="${height}" fill="${state.bg}" />`);
-    lines.push(`  </g>`);
+    // Layer 1: Background (Starfield & Milky Way or solid paper)
+    if (cosmic) {
+      lines.push(...cosmic.elems);
+    } else {
+      lines.push(`  <g id="background">`);
+      lines.push(`    <rect x="0" y="0" width="${width}" height="${height}" fill="${state.bg}" />`);
+      lines.push(`  </g>`);
+    }
 
     // Layer 2: Ocean Strip + Graticules + Special Parallels + Ocean Names (masked by cutouts!)
     lines.push(`  <g id="ocean-strip" mask="url(#${maskId})">`);
@@ -349,6 +513,46 @@
         lines.push(`      <path d="${strongParts.join("")}" stroke-width="${gratStrongW}" stroke-opacity="0.82" />`);
       }
       lines.push("    </g>");
+
+      if (state.showGraticuleLabels) {
+        const gratLabelFs = 2.6 * lblScale;
+        const gratHaloW = (0.9 * lblScale).toFixed(2);
+        const gratBoxes = [];
+        const canPlaceGrat = (gx, gy, w, h) => {
+          const pad = 1.8 * unitScale;
+          const x0 = gx - w * 0.5 - pad, y0 = gy - h * 0.5 - pad;
+          const x1 = gx + w * 0.5 + pad, y1 = gy + h * 0.5 + pad;
+          for (const b of gratBoxes) {
+            if (x0 < b[2] && x1 > b[0] && y0 < b[3] && y1 > b[1]) return false;
+          }
+          gratBoxes.push([x0, y0, x1, y1]);
+          return true;
+        };
+
+        lines.push(
+          `    <g id="graticule-labels" clip-path="url(#${clipId})" text-anchor="middle" dominant-baseline="central" fill="${state.graticule}" stroke="${state.ocean}" stroke-width="${gratHaloW}" stroke-linejoin="round" paint-order="stroke" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="${gratLabelFs.toFixed(1)}" font-weight="500" opacity="0.82">`
+        );
+
+        for (const gLine of graticule) {
+          if (!gLine.label || !gLine.pts || gLine.pts.length < 3) continue;
+          const n = gLine.pts.length;
+          // Place 2-3 spaced labels along long parallels, and 1 centered label on each meridian segment
+          const indices = (gLine.kind === "parallel" || gLine.kind === "equator")
+            ? [Math.floor(n * 0.2), Math.floor(n * 0.5), Math.floor(n * 0.8)]
+            : [Math.floor(n * 0.5)];
+          const estW = gLine.label.length * gratLabelFs * 0.62;
+          const estH = gratLabelFs * 1.15;
+          for (const idx of indices) {
+            const pt = gLine.pts[Math.min(n - 1, Math.max(0, idx))];
+            const [gx, gy] = mapPt(pt[0], pt[1]);
+            if (!canPlaceGrat(gx, gy, estW, estH)) continue;
+            lines.push(
+              `      <text x="${gx.toFixed(1)}" y="${gy.toFixed(1)}">${escapeXml(gLine.label)}</text>`
+            );
+          }
+        }
+        lines.push("    </g>");
+      }
     }
 
     if (state.showTropics && specialParallels && specialParallels.length) {
@@ -374,10 +578,12 @@
       );
       for (const m of sortedMarine) {
         const [mx, my] = mapPt(m.xy[0], m.xy[1]);
-        const fontSize = (m.isOcean ? 9.5 : 6.8) * lblScale;
-        const tracking = (m.isOcean ? 2.4 : 0.7) * lblScale;
-        const estW = m.name.length * (fontSize * 0.62 + tracking * 0.8);
-        const estH = fontSize * 1.25;
+        const fontSize = (m.isOcean ? 6.8 : 4.4) * lblScale;
+        const tracking = (m.isOcean ? 1.8 : 0.5) * lblScale;
+        const wrapped = wrapLabelLines(m.name, m.isOcean ? 13 : 12);
+        const maxLen = Math.max(...wrapped.map(s => s.length));
+        const estW = maxLen * (fontSize * 0.62 + tracking * 0.8);
+        const estH = wrapped.length * fontSize * 1.18;
         let collides = false;
         for (const b of oceanBoxes) {
           if (mx - estW * 0.5 < b[2] && mx + estW * 0.5 > b[0] && my - estH * 0.5 < b[3] && my + estH * 0.5 > b[1]) {
@@ -389,7 +595,14 @@
         oceanBoxes.push([mx - estW * 0.5, my - estH * 0.5, mx + estW * 0.5, my + estH * 0.5]);
         const op = m.isOcean ? "0.72" : "0.62";
         lines.push(
-          `      <text x="${mx.toFixed(1)}" y="${my.toFixed(1)}" transform="rotate(${m.angle.toFixed(1)},${mx.toFixed(1)},${my.toFixed(1)})" font-size="${fontSize.toFixed(1)}" letter-spacing="${tracking.toFixed(1)}" opacity="${op}">${escapeXml(m.name)}</text>`
+          buildTextElement(
+            "      ",
+            mx,
+            my,
+            wrapped,
+            fontSize,
+            ` letter-spacing="${tracking.toFixed(1)}" opacity="${op}"`
+          )
         );
       }
       lines.push("    </g>");
@@ -415,7 +628,10 @@
       if (!state.showAntarctica && (c.name === "Antarctica" || c.iso === "ATA")) continue;
       const d = ringsToPathD(c.rings, mapPt, true);
       if (!d) continue;
-      const fill = state.varyLand ? varyHexColor(state.land, c.mapColor) : state.land;
+      const baseColor = (state.colorByContinent && state.continentColors && state.continentColors[c.continent])
+        ? state.continentColors[c.continent]
+        : state.land;
+      const fill = state.varyLand ? varyHexColor(baseColor, c.mapColor) : baseColor;
       if (interactive) {
         const extra = ` class="country-path" data-idx="${i}"`;
         lines.push(`    <path${extra} d="${d}" fill="${fill}" fill-rule="evenodd" />`);
@@ -424,6 +640,24 @@
       }
     }
     lines.push("  </g>");
+
+    // Layer 4b: US & Canada State / Province Borders
+    if (state.showStateBorders && stateBorders && stateBorders.length && state.borderWidth > 0) {
+      const sbParts = [];
+      for (const sb of stateBorders) {
+        const d = ringsToPathD(sb.lines, mapPt, false);
+        if (d) sbParts.push(d);
+      }
+      if (sbParts.length) {
+        const stateW = (state.borderWidth * 0.55 * unitScale).toFixed(3);
+        const stateDash = `${(2.0 * unitScale).toFixed(1)},${(1.4 * unitScale).toFixed(1)}`;
+        lines.push(
+          `  <g id="state-borders" fill="none" stroke="${state.border}" stroke-width="${stateW}" stroke-dasharray="${stateDash}" stroke-opacity="0.62" stroke-linecap="round" stroke-linejoin="round">`
+        );
+        lines.push(`    <path d="${sbParts.join("")}" />`);
+        lines.push("  </g>");
+      }
+    }
 
     // Layer 5: Major Rivers
     if (state.showRivers && rivers && rivers.length) {
@@ -457,7 +691,7 @@
       }
     }
 
-    // Layer 7: Country Labels (priority by geographic area & labelrank, collision-avoided)
+    // Layer 7: Country Labels (calibrated for 4-5 ft wall prints, tight collision avoidance)
     if (state.showCountryLabels) {
       const sortedCountries = countries
         .filter(c => state.showAntarctica || (c.name !== "Antarctica" && c.iso !== "ATA"))
@@ -465,66 +699,86 @@
         .sort((a, b) => (b.areaScore || 0) - (a.areaScore || 0));
 
       lines.push(
-        `  <g id="country-labels" text-anchor="middle" dominant-baseline="central" fill="${state.label}" stroke="${labelHalo}" stroke-width="${haloW}" stroke-linejoin="round" stroke-opacity="0.6" paint-order="stroke" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="600">`
+        `  <g id="country-labels" text-anchor="middle" dominant-baseline="central" fill="${state.label}" stroke="${labelHalo}" stroke-width="${haloW}" stroke-linejoin="round" stroke-opacity="0.62" paint-order="stroke" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="600">`
       );
       for (const c of sortedCountries) {
         if (!c.labelXY) continue;
         const [lx, ly] = mapPt(c.labelXY[0], c.labelXY[1]);
-        const isBig = c.areaScore > 120;
-        const isMed = c.areaScore > 25;
-        const fontSize = (isBig ? 8.0 : isMed ? 6.4 : 5.2) * lblScale;
-        const tracking = (isBig ? 1.5 : 0.6) * lblScale;
+        const isHuge = c.areaScore > 200;
+        const isBig = c.areaScore > 60;
+        const isMed = c.areaScore > 15;
+        const fontSize = (isHuge ? 5.2 : isBig ? 4.1 : isMed ? 3.1 : 2.3) * lblScale;
+        const tracking = (isHuge ? 1.1 : isBig ? 0.7 : 0.35) * lblScale;
         const text = (c.labelName || c.name).toUpperCase();
-        const estW = text.length * (fontSize * 0.58 + tracking * 0.7);
-        const estH = fontSize * 1.15;
-        if (!tryPlaceBox(lx, ly, estW, estH, 2.2 * unitScale)) continue;
-        lines.push(
-          `    <text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" transform="rotate(${c.labelAngle.toFixed(1)},${lx.toFixed(1)},${ly.toFixed(1)})" font-size="${fontSize.toFixed(1)}" letter-spacing="${tracking.toFixed(1)}">${escapeXml(text)}</text>`
-        );
+        const wrapped = wrapLabelLines(text, isHuge ? 13 : 10);
+        const maxLen = Math.max(...wrapped.map(s => s.length));
+        const estW = maxLen * (fontSize * 0.56 + tracking * 0.65);
+        const estH = wrapped.length * fontSize * 1.12;
+        // Try center, then tiny vertical nudges so crowded regions (Europe, Caribbean) fit more names
+        const nudges = [0, -estH * 0.75, estH * 0.75];
+        for (const dy of nudges) {
+          if (tryPlaceBox(lx, ly + dy, estW, estH, 0.8 * unitScale)) {
+            lines.push(
+              buildTextElement("    ", lx, ly + dy, wrapped, fontSize, ` letter-spacing="${tracking.toFixed(1)}"`)
+            );
+            break;
+          }
+        }
       }
       lines.push("  </g>");
     }
 
-    // Layer 8 & 9: Large Cities (markers + collision-avoided labels)
+    // Layer 8 & 9: Large Cities (crisp wall-print markers + 4-direction collision-avoided labels)
     if (state.showCities && cities && cities.length) {
-      const dotR = (1.6 * unitScale).toFixed(2);
-      const capOuterR = (2.4 * unitScale).toFixed(2);
-      const capInnerR = (0.9 * unitScale).toFixed(2);
-      const capStrokeW = (0.75 * unitScale).toFixed(2);
-      const cityFontSize = (5.4 * lblScale).toFixed(1);
-      const cityOffset = 4.2 * unitScale;
+      const dotR = (0.85 * unitScale).toFixed(2);
+      const capOuterR = (1.35 * unitScale).toFixed(2);
+      const capInnerR = (0.50 * unitScale).toFixed(2);
+      const capStrokeW = (0.45 * unitScale).toFixed(2);
+      const cityOffset = 2.2 * unitScale;
 
       const markerLines = [];
       const labelLines = [];
 
       for (const ct of cities) {
         const [cxPt, cyPt] = mapPt(ct.xy[0], ct.xy[1]);
-        if (ct.isCapital) {
-          markerLines.push(
-            `    <circle cx="${cxPt.toFixed(1)}" cy="${cyPt.toFixed(1)}" r="${capOuterR}" fill="${labelHalo}" stroke="${state.city}" stroke-width="${capStrokeW}" />`
-          );
-          markerLines.push(
-            `    <circle cx="${cxPt.toFixed(1)}" cy="${cyPt.toFixed(1)}" r="${capInnerR}" fill="${state.city}" />`
-          );
-        } else {
-          markerLines.push(
-            `    <circle cx="${cxPt.toFixed(1)}" cy="${cyPt.toFixed(1)}" r="${dotR}" fill="${state.city}" stroke="${labelHalo}" stroke-width="${(0.5 * unitScale).toFixed(2)}" />`
-          );
+        const cityFs = (ct.isCapital || ct.isWorldCity ? 2.75 : 2.35) * lblScale;
+        const wrappedCity = wrapLabelLines(ct.name, 13);
+        const maxCityLen = Math.max(...wrappedCity.map(s => s.length));
+        const estW = maxCityLen * (cityFs * 0.54);
+        const estH = wrappedCity.length * cityFs * 1.12;
+
+        // Try 4 candidate label placements: right, left, above, below
+        const candidates = [
+          { tx: cxPt + cityOffset + estW * 0.5, ty: cyPt, sx: cxPt + cityOffset, sy: cyPt, anchor: "start" },
+          { tx: cxPt - cityOffset - estW * 0.5, ty: cyPt, sx: cxPt - cityOffset, sy: cyPt, anchor: "end" },
+          { tx: cxPt, ty: cyPt - cityOffset - estH * 0.5, sx: cxPt, sy: cyPt - cityOffset - estH * 0.5, anchor: "middle" },
+          { tx: cxPt, ty: cyPt + cityOffset + estH * 0.5, sx: cxPt, sy: cyPt + cityOffset + estH * 0.5, anchor: "middle" }
+        ];
+
+        let placed = false;
+        for (const cand of candidates) {
+          if (tryPlaceBox(cand.tx, cand.ty, estW, estH, 0.7 * unitScale)) {
+            const extra = cand.anchor === "start" ? "" : ` text-anchor="${cand.anchor}"`;
+            labelLines.push(buildTextElement("    ", cand.sx, cand.sy, wrappedCity, cityFs, extra));
+            placed = true;
+            break;
+          }
         }
 
-        // Try placing city label just to the right along the local tangent
-        const rad = (ct.angle * Math.PI) / 180;
-        const estW = ct.name.length * (5.4 * lblScale * 0.56);
-        const estH = 5.4 * lblScale * 1.15;
-        const tx = cxPt + Math.cos(rad) * (cityOffset + estW * 0.5);
-        const ty = cyPt + Math.sin(rad) * (cityOffset + estW * 0.5);
-
-        if (tryPlaceBox(tx, ty, estW, estH, 1.5 * unitScale)) {
-          const sx = cxPt + Math.cos(rad) * cityOffset;
-          const sy = cyPt + Math.sin(rad) * cityOffset;
-          labelLines.push(
-            `    <text x="${sx.toFixed(1)}" y="${sy.toFixed(1)}" transform="rotate(${ct.angle.toFixed(1)},${sx.toFixed(1)},${sy.toFixed(1)})" font-size="${cityFontSize}">${escapeXml(ct.name)}</text>`
-          );
+        // Draw marker for capitals, world cities, and any city whose label fit
+        if (placed || ct.isCapital || ct.isWorldCity) {
+          if (ct.isCapital) {
+            markerLines.push(
+              `    <circle cx="${cxPt.toFixed(1)}" cy="${cyPt.toFixed(1)}" r="${capOuterR}" fill="${labelHalo}" stroke="${state.city}" stroke-width="${capStrokeW}" />`
+            );
+            markerLines.push(
+              `    <circle cx="${cxPt.toFixed(1)}" cy="${cyPt.toFixed(1)}" r="${capInnerR}" fill="${state.city}" />`
+            );
+          } else {
+            markerLines.push(
+              `    <circle cx="${cxPt.toFixed(1)}" cy="${cyPt.toFixed(1)}" r="${dotR}" fill="${state.city}" stroke="${labelHalo}" stroke-width="${(0.32 * unitScale).toFixed(2)}" />`
+            );
+          }
         }
       }
 
@@ -534,7 +788,7 @@
 
       if (labelLines.length) {
         lines.push(
-          `  <g id="city-labels" text-anchor="start" dominant-baseline="central" fill="${state.label}" stroke="${labelHalo}" stroke-width="${(1.8 * lblScale).toFixed(2)}" stroke-linejoin="round" stroke-opacity="0.72" paint-order="stroke" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="400">`
+          `  <g id="city-labels" text-anchor="start" dominant-baseline="central" fill="${state.label}" stroke="${labelHalo}" stroke-width="${(0.95 * lblScale).toFixed(2)}" stroke-linejoin="round" stroke-opacity="0.72" paint-order="stroke" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="400">`
         );
         lines.push(...labelLines);
         lines.push("  </g>");
@@ -543,7 +797,7 @@
 
     // Layer 10: Optional Poster Title Block
     if (state.showTitle && (state.posterTitle || state.posterSubtitle)) {
-      const titleColor = getTitleColor(state.bg);
+      const titleColor = getTitleColor(state.bg, state.showStars);
       const titleY = height - padBottom * 0.56;
       const subY = height - padBottom * 0.28;
       const titleSize = (32 * unitScale).toFixed(1);
@@ -591,12 +845,16 @@
     let riversGeo = null;
     let citiesGeo = null;
     let marineGeo = null;
+    let stateBordersGeo = null;
 
     try {
       const tasks = [
         loadGeoJSON(`data/ne_${state.resolution}_admin_0_countries.geojson`, `Natural Earth 1:${state.resolution}`)
           .then(d => { currentGeoJSON = d; })
       ];
+      if (state.showStateBorders) {
+        tasks.push(loadGeoJSON("data/ne_50m_admin_1_states_provinces_lines.geojson").then(d => { stateBordersGeo = d; }));
+      }
       if (state.showLakes) {
         tasks.push(loadGeoJSON("data/ne_50m_lakes.geojson").then(d => { lakesGeo = d; }));
       }
@@ -604,7 +862,7 @@
         tasks.push(loadGeoJSON("data/ne_50m_rivers_lake_centerlines.geojson").then(d => { riversGeo = d; }));
       }
       if (state.showCities) {
-        tasks.push(loadGeoJSON("data/ne_110m_populated_places_simple.geojson").then(d => { citiesGeo = d; }));
+        tasks.push(loadGeoJSON("data/ne_50m_populated_places_simple.geojson").then(d => { citiesGeo = d; }));
       }
       if (state.showOceans) {
         tasks.push(loadGeoJSON("data/ne_110m_geography_marine_polys.geojson").then(d => { marineGeo = d; }));
@@ -622,9 +880,12 @@
     const specialParallels = state.showTropics ? proj.buildSpecialParallels() : [];
     const { countries, cutouts, countryByCode, lookupCountryAt } = proj.projectCountries(currentGeoJSON);
     const maxWaterRank = state.resolution === "50m" ? 5 : 3;
+    const stateBorders = state.showStateBorders
+      ? proj.projectStateBorders(stateBordersGeo, countryByCode, lookupCountryAt, ["USA", "CAN"])
+      : [];
     const lakes = state.showLakes ? proj.projectLakes(lakesGeo, lookupCountryAt, maxWaterRank) : [];
     const rivers = state.showRivers ? proj.projectRivers(riversGeo, lookupCountryAt, maxWaterRank + 1) : [];
-    const cities = state.showCities ? proj.projectCities(citiesGeo, countryByCode, state.cityDensity) : [];
+    const cities = state.showCities ? proj.projectCities(citiesGeo, countryByCode, lookupCountryAt, state.cityDensity) : [];
     const marineLabels = state.showOceans ? proj.projectMarineLabels(marineGeo) : [];
     const bounds = proj.computeBounds(oceanPoly, countries);
     const elapsed = (performance.now() - t0).toFixed(0);
@@ -636,6 +897,7 @@
       specialParallels,
       countries,
       cutouts,
+      stateBorders,
       lakes,
       rivers,
       cities,
@@ -818,11 +1080,13 @@
       $("curvature-scale-val").textContent = cs === 100 ? "100% (Exact)" : `${cs}%`;
       $("central-lon-val").textContent = `${$("central-lon").value}°`;
       $("rotation-val").textContent = `${$("rotation").value}°`;
-      $("border-width-val").textContent = `${parseFloat($("border-width").value).toFixed(1)} px`;
+      $("border-width-val").textContent = `${parseFloat($("border-width").value).toFixed(2)} px`;
+      $("graticule-width-val").textContent = `${parseFloat($("graticule-width").value).toFixed(2)} px`;
       $("label-scale-val").textContent = `${Math.round(parseFloat($("label-scale").value) * 100)}%`;
+      $("star-density-val").textContent = `${Math.round(parseFloat($("star-density").value) * 100)}%`;
     };
 
-    const rangeIds = ["loops", "curvature-scale", "central-lon", "rotation", "border-width", "label-scale"];
+    const rangeIds = ["loops", "curvature-scale", "central-lon", "rotation", "border-width", "graticule-width", "label-scale", "star-density"];
     for (const id of rangeIds) {
       $(id).addEventListener("input", () => {
         syncReadouts();
@@ -832,10 +1096,11 @@
 
     const changeIds = [
       "placement-mode", "invert-slope", "resolution",
-      "show-country-labels", "show-cities", "city-density", "show-lakes", "show-rivers", "show-oceans", "show-tropics",
+      "show-country-labels", "show-cities", "city-density", "show-state-borders", "show-lakes", "show-rivers", "show-oceans", "show-tropics",
       "color-bg", "color-ocean", "color-land", "color-border", "color-graticule", "color-cutout",
       "color-water", "color-label", "color-city",
-      "vary-land", "show-graticule", "graticule-step", "show-strip-edge",
+      "color-by-continent", "color-cont-na", "color-cont-sa", "color-cont-eu", "color-cont-af", "color-cont-as", "color-cont-oc", "color-cont-an",
+      "show-stars", "vary-land", "show-graticule", "show-graticule-labels", "graticule-step", "show-strip-edge",
       "show-cutout-outline", "show-antarctica", "show-title", "export-size"
     ];
     for (const id of changeIds) {

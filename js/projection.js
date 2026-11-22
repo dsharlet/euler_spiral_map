@@ -267,7 +267,8 @@
           const lonRad = centralLonRad + TWO_PI * u;
           pts.push(projectNearU(lonRad, phi, u));
         }
-        lines.push({ pts, kind: latDeg === 0 ? "equator" : "parallel" });
+        const label = latDeg === 0 ? "0°" : `${Math.abs(latDeg)}°${latDeg > 0 ? "N" : "S"}`;
+        lines.push({ pts, kind: latDeg === 0 ? "equator" : "parallel", deg: latDeg, label });
       }
 
       // 2. Meridians of longitude
@@ -276,6 +277,11 @@
       for (let lonDeg = -180; lonDeg < 180; lonDeg += step) {
         const lonRad = lonDeg * DEG2RAD;
         const dLon = wrapRad(lonRad - centralLonRad);
+        const label = lonDeg === 0
+          ? "0°"
+          : lonDeg === -180
+            ? "180°"
+            : `${Math.abs(lonDeg)}°${lonDeg > 0 ? "E" : "W"}`;
         for (let k = kMin; k <= kMax; k++) {
           const uMer = k + dLon / TWO_PI;
           if (uMer < -halfL - 0.5 || uMer > halfL + 0.5) continue;
@@ -289,7 +295,7 @@
             const phi = phiLo + ((phiHi - phiLo) * i) / segs;
             pts.push(projectNearU(centralLonRad + dLon, phi, clamp(uMer, -halfL, halfL)));
           }
-          lines.push({ pts, kind: lonDeg === 0 ? "prime" : "meridian" });
+          lines.push({ pts, kind: lonDeg === 0 ? "prime" : "meridian", deg: lonDeg, label });
         }
       }
 
@@ -499,6 +505,48 @@
     }
 
     /**
+     * Single-linkage clustering of a MultiPolygon's parts by 3D spherical distance
+     * between polygon centroids (default 25 deg). Keeps contiguous nations & archipelagos
+     * (Canada, Indonesia, Japan, France+Corsica, etc.) intact as one group while separating
+     * trans-oceanic overseas territories (e.g. French Guiana, Hawaii, Easter Island) so each
+     * lands cleanly on its own local loop.
+     */
+    function clusterPolygons(polygons, thresholdDeg = 25.0) {
+      if (polygons.length <= 1) return [polygons];
+      const cosThresh = Math.cos(thresholdDeg * DEG2RAD);
+      const vecs = polygons.map(poly => {
+        const st = ringStats(poly[0]);
+        const lo = st.lon * DEG2RAD;
+        const la = st.lat * DEG2RAD;
+        const cl = Math.cos(la);
+        return [cl * Math.cos(lo), cl * Math.sin(lo), Math.sin(la)];
+      });
+      const visited = new Uint8Array(polygons.length);
+      const clusters = [];
+      for (let i = 0; i < polygons.length; i++) {
+        if (visited[i]) continue;
+        visited[i] = 1;
+        const queue = [i];
+        const group = [];
+        while (queue.length) {
+          const cur = queue.pop();
+          group.push(polygons[cur]);
+          const vc = vecs[cur];
+          for (let j = 0; j < polygons.length; j++) {
+            if (visited[j]) continue;
+            const vj = vecs[j];
+            if (vc[0] * vj[0] + vc[1] * vj[1] + vc[2] * vj[2] >= cosThresh) {
+              visited[j] = 1;
+              queue.push(j);
+            }
+          }
+        }
+        clusters.push(group);
+      }
+      return clusters;
+    }
+
+    /**
      * Project all countries intact onto their assigned loop, and compute exact
      * missing-space cutouts for every other loop they overlap.
      * Also returns a spatial/code lookup table so cities, lakes, and rivers
@@ -518,212 +566,255 @@
         const labelName = props.NAME || props.ADMIN || name;
         const iso = props.ISO_A3 || props.ADM0_A3 || "";
         const adm0 = props.ADM0_A3 || iso;
+        const rawContinent = props.CONTINENT || "Other";
         const mapColor = Number(props.MAPCOLOR7) || ((fIdx % 7) + 1);
         const labelRank = Number(props.LABELRANK) || 5;
         const popEst = Number(props.POP_EST) || 0;
-        const polygons = getFeaturePolygons(feat.geometry);
-        if (!polygons.length) continue;
+        const allPolygons = getFeaturePolygons(feat.geometry);
+        if (!allPolygons.length) continue;
 
         const isAntarctica = name === "Antarctica" || iso === "ATA";
+        const polyClusters = isAntarctica ? [allPolygons] : clusterPolygons(allPolygons, 25.0);
 
-        // 1. Area-weighted circular reference longitude & centroid
-        let totalArea = 0;
-        let sinSum = 0;
-        let cosSum = 0;
-        let latSum = 0;
-        let minLonDeg = Infinity, maxLonDeg = -Infinity, minLatDeg = Infinity, maxLatDeg = -Infinity;
-
-        for (const poly of polygons) {
-          const st = ringStats(poly[0]);
-          const w = Math.max(st.area, 1e-6);
-          totalArea += w;
-          const lr = st.lon * DEG2RAD;
-          sinSum += w * Math.sin(lr);
-          cosSum += w * Math.cos(lr);
-          latSum += w * st.lat;
-          for (const pt of poly[0]) {
-            if (pt[0] < minLonDeg) minLonDeg = pt[0];
-            if (pt[0] > maxLonDeg) maxLonDeg = pt[0];
-            if (pt[1] < minLatDeg) minLatDeg = pt[1];
-            if (pt[1] > maxLatDeg) maxLatDeg = pt[1];
-          }
-        }
-
-        const rawRefLonRad = isAntarctica ? centralLonRad : Math.atan2(sinSum, cosSum);
-        const refLonRad = centralLonRad + wrapRad(rawRefLonRad - centralLonRad);
-        const centroidLatRad = (latSum / totalArea) * DEG2RAD;
-
-        // 2. Unwrap polygons continuously around refLonRad
-        const unwrappedPolys = polygons.map(poly =>
-          poly.map(ring => unwrapRingToRad(ring, refLonRad, isAntarctica))
+        // Identify the primary (largest-area) cluster so only it receives the country label
+        const clusterAreas = polyClusters.map(cl =>
+          cl.reduce((acc, poly) => acc + Math.max(ringStats(poly[0]).area, 1e-6), 0)
         );
-
-        // 3. Assign country to a single loop k*
-        let assignedLoop;
-        const southPoleU = -slopeSign * halfL;
-        if (isAntarctica) {
-          assignedLoop = Math.round(southPoleU);
-        } else if (placementMode === "centroid") {
-          assignedLoop = nominalLoop(refLonRad, centroidLatRad);
-        } else {
-          const baseK = nominalLoop(refLonRad, centroidLatRad);
-          let bestK = baseK;
-          let bestArea = -1;
-          for (let dk = -2; dk <= 2; dk++) {
-            const k = baseK + dk;
-            let inStripArea = 0;
-            for (const poly of unwrappedPolys) {
-              const outerUV = poly[0].map(([lo, la]) => lonLatToUV(lo, la, k));
-              const clipped = clipPolygonUV(outerUV);
-              if (clipped.length >= 3) {
-                let a2 = 0;
-                for (let i = 0; i < clipped.length; i++) {
-                  const p0 = clipped[i];
-                  const p1 = clipped[(i + 1) % clipped.length];
-                  a2 += p0[0] * p1[1] - p1[0] * p0[1];
-                }
-                inStripArea += Math.abs(a2) * 0.5;
-              }
-            }
-            if (inStripArea > bestArea) {
-              bestArea = inStripArea;
-              bestK = k;
-            }
-          }
-          assignedLoop = bestK;
+        let primaryIdx = 0;
+        for (let ci = 1; ci < clusterAreas.length; ci++) {
+          if (clusterAreas[ci] > clusterAreas[primaryIdx]) primaryIdx = ci;
         }
 
-        // 4. Project intact country onto assignedLoop
-        const projectedRings = [];
-        let vMin = Infinity;
-        let vMax = -Infinity;
-        let protrudes = false;
+        for (let clIdx = 0; clIdx < polyClusters.length; clIdx++) {
+          const polygons = polyClusters[clIdx];
+          const isPrimary = clIdx === primaryIdx;
 
-        if (isAntarctica) {
-          // Project Antarctica seamlessly onto the South Pole isometric polar cap
-          // attached directly to the South Pole tip (southPoleU) of the spiral.
-          for (const poly of unwrappedPolys) {
-            for (let rIdx = 0; rIdx < poly.length; rIdx++) {
-              const ringRad = poly[rIdx];
-              if (ringRad.length < 3) continue;
-              const xyRing = ringRad.map(([lo, la]) => projectOnPolarCap(lo, la, southPoleU));
-              projectedRings.push(xyRing);
+          // 1. Area-weighted circular reference longitude & centroid for this cluster
+          let totalArea = 0;
+          let sinSum = 0;
+          let cosSum = 0;
+          let latSum = 0;
+          let minLonDeg = Infinity, maxLonDeg = -Infinity, minLatDeg = Infinity, maxLatDeg = -Infinity;
+
+          for (const poly of polygons) {
+            const st = ringStats(poly[0]);
+            const w = Math.max(st.area, 1e-6);
+            totalArea += w;
+            const lr = st.lon * DEG2RAD;
+            sinSum += w * Math.sin(lr);
+            cosSum += w * Math.cos(lr);
+            latSum += w * st.lat;
+            for (const pt of poly[0]) {
+              if (pt[0] < minLonDeg) minLonDeg = pt[0];
+              if (pt[0] > maxLonDeg) maxLonDeg = pt[0];
+              if (pt[1] < minLatDeg) minLatDeg = pt[1];
+              if (pt[1] > maxLatDeg) maxLatDeg = pt[1];
             }
           }
-        } else {
-          for (const poly of unwrappedPolys) {
-            for (let rIdx = 0; rIdx < poly.length; rIdx++) {
-              const ringRad = poly[rIdx];
-              if (rIdx === 0) {
-                for (let i = 0; i < ringRad.length; i++) {
-                  const uv = lonLatToUV(ringRad[i][0], ringRad[i][1], assignedLoop);
-                  if (uv[1] < vMin) vMin = uv[1];
-                  if (uv[1] > vMax) vMax = uv[1];
+
+          const rawRefLonRad = isAntarctica ? centralLonRad : Math.atan2(sinSum, cosSum);
+          const refLonRad = centralLonRad + wrapRad(rawRefLonRad - centralLonRad);
+          const centroidLatRad = (latSum / totalArea) * DEG2RAD;
+
+          // 2. Unwrap polygons continuously around refLonRad
+          const unwrappedPolys = polygons.map(poly =>
+            poly.map(ring => unwrapRingToRad(ring, refLonRad, isAntarctica))
+          );
+
+          // 3. Assign cluster to a single loop k*
+          let assignedLoop;
+          const southPoleU = -slopeSign * halfL;
+          if (isAntarctica) {
+            assignedLoop = Math.round(southPoleU);
+          } else if (placementMode === "centroid") {
+            assignedLoop = nominalLoop(refLonRad, centroidLatRad);
+          } else {
+            const baseK = nominalLoop(refLonRad, centroidLatRad);
+            let bestK = baseK;
+            let bestArea = -1;
+            for (let dk = -2; dk <= 2; dk++) {
+              const k = baseK + dk;
+              let inStripArea = 0;
+              for (const poly of unwrappedPolys) {
+                const outerUV = poly[0].map(([lo, la]) => lonLatToUV(lo, la, k));
+                const clipped = clipPolygonUV(outerUV);
+                if (clipped.length >= 3) {
+                  let a2 = 0;
+                  for (let i = 0; i < clipped.length; i++) {
+                    const p0 = clipped[i];
+                    const p1 = clipped[(i + 1) % clipped.length];
+                    a2 += p0[0] * p1[1] - p1[0] * p0[1];
+                  }
+                  inStripArea += Math.abs(a2) * 0.5;
                 }
               }
-              const denseRad = densifyLonLatRing(ringRad, 2.5 * DEG2RAD);
-              const xyRing = denseRad.map(([lo, la]) => lonLatToXY(lo, la, assignedLoop));
-              if (xyRing.length >= 3) {
+              if (inStripArea > bestArea) {
+                bestArea = inStripArea;
+                bestK = k;
+              }
+            }
+            assignedLoop = bestK;
+          }
+
+          // 4. Project intact cluster onto assignedLoop
+          const projectedRings = [];
+          let vMin = Infinity;
+          let vMax = -Infinity;
+          let protrudes = false;
+
+          if (isAntarctica) {
+            for (const poly of unwrappedPolys) {
+              for (let rIdx = 0; rIdx < poly.length; rIdx++) {
+                const ringRad = poly[rIdx];
+                if (ringRad.length < 3) continue;
+                const xyRing = ringRad.map(([lo, la]) => projectOnPolarCap(lo, la, southPoleU));
                 projectedRings.push(xyRing);
               }
             }
-          }
-        }
-
-        // 5. Compute exact missing-space cutout on every other loop k != assignedLoop
-        const cutoutLoops = [];
-        if (!isAntarctica && (vMin < -1.0 || vMax > 1.0)) {
-          protrudes = true;
-          const sLo = Math.floor((vMin + 1.0) * 0.5);
-          const sHi = Math.ceil((vMax - 1.0) * 0.5);
-          const kLo = slopeSign === 1 ? assignedLoop + sLo : assignedLoop - sHi;
-          const kHi = slopeSign === 1 ? assignedLoop + sHi : assignedLoop - sLo;
-
-          for (let k = kLo; k <= kHi; k++) {
-            if (k === assignedLoop) continue;
-            const ghostRingsXY = [];
+          } else {
             for (const poly of unwrappedPolys) {
-              const outerUV = poly[0].map(([lo, la]) => lonLatToUV(lo, la, k));
-              const clippedOuter = clipPolygonUV(outerUV);
-              if (clippedOuter.length >= 3) {
-                const outerRad = densifyLonLatRing(
-                  clippedOuter.map(([u, v]) => uvToLonLat(u, v, k)),
-                  2.5 * DEG2RAD
-                );
-                ghostRingsXY.push(outerRad.map(([lo, la]) => lonLatToXY(lo, la, k)));
-
-                for (let h = 1; h < poly.length; h++) {
-                  const holeUV = poly[h].map(([lo, la]) => lonLatToUV(lo, la, k));
-                  const clippedHole = clipPolygonUV(holeUV);
-                  if (clippedHole.length >= 3) {
-                    const holeRad = densifyLonLatRing(
-                      clippedHole.map(([u, v]) => uvToLonLat(u, v, k)),
-                      2.5 * DEG2RAD
-                    );
-                    ghostRingsXY.push(holeRad.map(([lo, la]) => lonLatToXY(lo, la, k)));
+              for (let rIdx = 0; rIdx < poly.length; rIdx++) {
+                const ringRad = poly[rIdx];
+                if (rIdx === 0) {
+                  for (let i = 0; i < ringRad.length; i++) {
+                    const uv = lonLatToUV(ringRad[i][0], ringRad[i][1], assignedLoop);
+                    if (uv[1] < vMin) vMin = uv[1];
+                    if (uv[1] > vMax) vMax = uv[1];
                   }
+                }
+                const denseRad = densifyLonLatRing(ringRad, 2.5 * DEG2RAD);
+                const xyRing = denseRad.map(([lo, la]) => lonLatToXY(lo, la, assignedLoop));
+                if (xyRing.length >= 3) {
+                  projectedRings.push(xyRing);
                 }
               }
             }
-            if (ghostRingsXY.length > 0) {
-              cutoutLoops.push(k);
-              cutouts.push({
-                rings: ghostRingsXY,
-                countryName: name,
-                fromLoop: assignedLoop,
-                onLoop: k
-              });
+          }
+
+          // 5. Compute exact missing-space cutout on every other loop k != assignedLoop
+          const cutoutLoops = [];
+          if (!isAntarctica && (vMin < -1.0 || vMax > 1.0)) {
+            protrudes = true;
+            const sLo = Math.floor((vMin + 1.0) * 0.5);
+            const sHi = Math.ceil((vMax - 1.0) * 0.5);
+            const kLo = slopeSign === 1 ? assignedLoop + sLo : assignedLoop - sHi;
+            const kHi = slopeSign === 1 ? assignedLoop + sHi : assignedLoop - sLo;
+
+            for (let k = kLo; k <= kHi; k++) {
+              if (k === assignedLoop) continue;
+              const ghostRingsXY = [];
+              for (const poly of unwrappedPolys) {
+                const outerUV = poly[0].map(([lo, la]) => lonLatToUV(lo, la, k));
+                const clippedOuter = clipPolygonUV(outerUV);
+                if (clippedOuter.length >= 3) {
+                  const outerRad = densifyLonLatRing(
+                    clippedOuter.map(([u, v]) => uvToLonLat(u, v, k)),
+                    2.5 * DEG2RAD
+                  );
+                  ghostRingsXY.push(outerRad.map(([lo, la]) => lonLatToXY(lo, la, k)));
+
+                  for (let h = 1; h < poly.length; h++) {
+                    const holeUV = poly[h].map(([lo, la]) => lonLatToUV(lo, la, k));
+                    const clippedHole = clipPolygonUV(holeUV);
+                    if (clippedHole.length >= 3) {
+                      const holeRad = densifyLonLatRing(
+                        clippedHole.map(([u, v]) => uvToLonLat(u, v, k)),
+                        2.5 * DEG2RAD
+                      );
+                      ghostRingsXY.push(holeRad.map(([lo, la]) => lonLatToXY(lo, la, k)));
+                    }
+                  }
+                }
+              }
+              if (ghostRingsXY.length > 0) {
+                cutoutLoops.push(k);
+                cutouts.push({
+                  rings: ghostRingsXY,
+                  countryName: name,
+                  fromLoop: assignedLoop,
+                  onLoop: k
+                });
+              }
             }
           }
-        }
 
-        if (projectedRings.length > 0) {
-          // Compute country label position on its exact assignedLoop
-          const lxDeg = typeof props.LABEL_X === "number" ? props.LABEL_X : (refLonRad * 180) / Math.PI;
-          const lyDeg = typeof props.LABEL_Y === "number" ? props.LABEL_Y : (centroidLatRad * 180) / Math.PI;
-          const labelLonRad = refLonRad + wrapRad(lxDeg * DEG2RAD - refLonRad);
-          const labelLatRad = clamp(lyDeg * DEG2RAD, -HALF_PI + 0.01, HALF_PI - 0.01);
-          const labelXY = isAntarctica
-            ? projectOnPolarCap(labelLonRad, -82 * DEG2RAD, southPoleU)
-            : lonLatToXY(labelLonRad, labelLatRad, assignedLoop);
-          const labelAngle = localTangentAngleDeg(labelLonRad, labelLatRad, assignedLoop, isAntarctica);
+          if (projectedRings.length > 0) {
+            let labelXY = null;
+            let labelAngle = 0;
+            if (isPrimary) {
+              // Use LABEL_X/Y if it lies near this primary cluster, else cluster centroid
+              let lxDeg = (refLonRad * 180) / Math.PI;
+              let lyDeg = (centroidLatRad * 180) / Math.PI;
+              if (typeof props.LABEL_X === "number" && typeof props.LABEL_Y === "number") {
+                const dLo = Math.abs(wrapRad((props.LABEL_X * DEG2RAD) - refLonRad));
+                const dLa = Math.abs(props.LABEL_Y * DEG2RAD - centroidLatRad);
+                if (dLo < 0.6 && dLa < 0.45) {
+                  lxDeg = props.LABEL_X;
+                  lyDeg = props.LABEL_Y;
+                }
+              }
+              const labelLonRad = refLonRad + wrapRad(lxDeg * DEG2RAD - refLonRad);
+              const labelLatRad = clamp(lyDeg * DEG2RAD, -HALF_PI + 0.01, HALF_PI - 0.01);
+              labelXY = isAntarctica
+                ? projectOnPolarCap(labelLonRad, -82 * DEG2RAD, southPoleU)
+                : lonLatToXY(labelLonRad, labelLatRad, assignedLoop);
+              labelAngle = localTangentAngleDeg(labelLonRad, labelLatRad, assignedLoop, isAntarctica);
 
-          const meta = {
-            assignedLoop,
-            refLonRad,
-            isAntarctica
-          };
-          if (adm0) countryByCode[adm0] = meta;
-          if (iso) countryByCode[iso] = meta;
-          countryByCode[name.toLowerCase()] = meta;
+              const meta = {
+                assignedLoop,
+                refLonRad,
+                isAntarctica
+              };
+              if (adm0) countryByCode[adm0] = meta;
+              if (iso) countryByCode[iso] = meta;
+              countryByCode[name.toLowerCase()] = meta;
+            }
 
-          if (!isAntarctica) {
-            countrySpatial.push({
-              minLon: minLonDeg,
-              maxLon: maxLonDeg,
-              minLat: minLatDeg,
-              maxLat: maxLatDeg,
-              polygons,
+            if (!isAntarctica) {
+              countrySpatial.push({
+                minLon: minLonDeg,
+                maxLon: maxLonDeg,
+                minLat: minLatDeg,
+                maxLat: maxLatDeg,
+                polygons,
+                assignedLoop,
+                refLonRad
+              });
+            }
+
+            // Resolve continent cleanly: keep the country's own continent for its territories
+            // (so Alaska matches the rest of the US), only re-mapping open-ocean islands or
+            // European overseas territories located on another continent (e.g. French Guiana).
+            let continent = rawContinent;
+            const geoLonDeg = (wrapRad(rawRefLonRad) * 180) / Math.PI;
+            const cLatDeg = (centroidLatRad * 180) / Math.PI;
+            if (continent === "Seven seas (open ocean)" || (!isPrimary && continent === "Europe")) {
+              if (cLatDeg < -60) continent = "Antarctica";
+              else if (geoLonDeg > -85 && geoLonDeg < -30 && cLatDeg < 15) continent = "South America";
+              else if (geoLonDeg > -170 && geoLonDeg < -50 && cLatDeg >= 15) continent = "North America";
+              else if (cLatDeg < 35 && geoLonDeg > -25 && geoLonDeg < 60) continent = "Africa";
+              else if (cLatDeg >= 35 && geoLonDeg > -25 && geoLonDeg < 45) continent = "Europe";
+              else if (geoLonDeg >= 110 || geoLonDeg <= -120) continent = "Oceania";
+              else continent = "Asia";
+            }
+
+            countries.push({
+              name,
+              labelName,
+              iso,
+              continent,
+              mapColor,
+              labelRank,
+              popEst,
+              areaScore: totalArea,
               assignedLoop,
-              refLonRad
+              protrudes,
+              cutoutLoops,
+              labelXY,
+              labelAngle,
+              rings: projectedRings
             });
           }
-
-          countries.push({
-            name,
-            labelName,
-            iso,
-            mapColor,
-            labelRank,
-            popEst,
-            areaScore: totalArea,
-            assignedLoop,
-            protrudes,
-            cutoutLoops,
-            labelXY,
-            labelAngle,
-            rings: projectedRings
-          });
         }
       }
 
@@ -849,7 +940,7 @@
      * Project Natural Earth populated places (major cities & capitals) onto their
      * country's exact assignedLoop so every city sits accurately inside its country.
      */
-    function projectCities(geojson, countryByCode, maxCount = 85) {
+    function projectCities(geojson, countryByCode, lookupCountryAt, maxCount = 85) {
       const cities = [];
       if (!geojson || !geojson.features) return cities;
 
@@ -874,7 +965,8 @@
 
         const code = props.adm0_a3 || "";
         const admName = (props.adm0name || "").toLowerCase();
-        const cInfo = (countryByCode && (countryByCode[code] || countryByCode[admName])) || null;
+        const spatialMatch = lookupCountryAt ? lookupCountryAt(lonDeg, latDeg) : null;
+        const cInfo = spatialMatch || (countryByCode && (countryByCode[code] || countryByCode[admName])) || null;
 
         let xy, angle;
         if (cInfo && cInfo.isAntarctica) {
@@ -948,6 +1040,68 @@
       return labels;
     }
 
+    /**
+     * Project Natural Earth admin-1 internal state/province border lines for the
+     * requested country codes (e.g. ["USA", "CAN"]), aligned to each country's exact loop.
+     */
+    function projectStateBorders(geojson, countryByCode, lookupCountryAt, allowedCodes = ["USA", "CAN"]) {
+      const borders = [];
+      if (!geojson || !geojson.features) return borders;
+      const allowed = new Set(allowedCodes);
+
+      for (const feat of geojson.features) {
+        const props = feat.properties || {};
+        const code = props.ADM0_A3 || props.adm0_a3 || "";
+        if (!allowed.has(code)) continue;
+        const geom = feat.geometry;
+        if (!geom) continue;
+        const lines = geom.type === "LineString"
+          ? [geom.coordinates]
+          : geom.type === "MultiLineString"
+            ? geom.coordinates
+            : [];
+        if (!lines.length) continue;
+
+        const midLine = lines[0];
+        const midPt = midLine[Math.floor(midLine.length / 2)];
+        if (!midPt) continue;
+
+        const spatialMatch = lookupCountryAt ? lookupCountryAt(midPt[0], midPt[1]) : null;
+        const cInfo = spatialMatch || (countryByCode && countryByCode[code]) || null;
+        const refLonRad = cInfo
+          ? cInfo.refLonRad
+          : centralLonRad + wrapRad(midPt[0] * DEG2RAD - centralLonRad);
+        const k = cInfo
+          ? cInfo.assignedLoop
+          : nominalLoop(midPt[0] * DEG2RAD, midPt[1] * DEG2RAD);
+
+        const projectedLines = [];
+        for (const coords of lines) {
+          if (coords.length < 2) continue;
+          const unwrapped = unwrapRingToRad(coords, refLonRad, false);
+          const dense = [];
+          const maxStep = 1.5 * DEG2RAD;
+          for (let i = 0; i < unwrapped.length - 1; i++) {
+            const a = unwrapped[i];
+            const b = unwrapped[i + 1];
+            dense.push(a);
+            const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / maxStep));
+            for (let s = 1; s < n; s++) {
+              const f = s / n;
+              dense.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]);
+            }
+          }
+          dense.push(unwrapped[unwrapped.length - 1]);
+          projectedLines.push(dense.map(([lo, la]) => lonLatToXY(lo, la, k)));
+        }
+
+        if (projectedLines.length) {
+          borders.push({ code, lines: projectedLines });
+        }
+      }
+      return borders;
+    }
+
     return {
       params: { loops, curvatureScale, centralLonRad, placementMode, rotationRad },
       spiral,
@@ -960,7 +1114,8 @@
       projectLakes,
       projectRivers,
       projectCities,
-      projectMarineLabels
+      projectMarineLabels,
+      projectStateBorders
     };
   }
 

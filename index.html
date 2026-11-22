@@ -74,9 +74,9 @@
           <div class="control">
             <div class="control-head">
               <label for="rotation">Poster Rotation</label>
-              <span class="val" id="rotation-val">0°</span>
+              <span class="val" id="rotation-val">30°</span>
             </div>
-            <input type="range" id="rotation" min="-180" max="180" step="1" value="0" />
+            <input type="range" id="rotation" min="-180" max="180" step="1" value="30" />
           </div>
 
           <div class="control">
@@ -100,10 +100,15 @@
               <input type="checkbox" id="show-cities" checked />
               <span>Large cities</span>
               <select id="city-density" class="inline-select">
-                <option value="35">Top 35</option>
-                <option value="85" selected>Top 85</option>
-                <option value="180">Top 180</option>
+                <option value="120">Top 120</option>
+                <option value="300">Top 300</option>
+                <option value="600" selected>Top 600</option>
+                <option value="1500">All Cities</option>
               </select>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="show-state-borders" checked />
+              <span>US &amp; Canada state/province borders</span>
             </label>
             <label class="checkbox-row">
               <input type="checkbox" id="show-lakes" checked />
@@ -125,9 +130,9 @@
           <div class="control" style="margin-top: 11px;">
             <div class="control-head">
               <label for="label-scale">Label Size</label>
-              <span class="val" id="label-scale-val">100%</span>
+              <span class="val" id="label-scale-val">75%</span>
             </div>
-            <input type="range" id="label-scale" min="0.6" max="1.6" step="0.05" value="1.0" />
+            <input type="range" id="label-scale" min="0.4" max="1.8" step="0.05" value="0.75" />
           </div>
         </section>
 
@@ -142,7 +147,7 @@
             </label>
             <label class="color-item">
               <span>Ocean Strip</span>
-              <input type="color" id="color-ocean" value="#cad8e3" />
+              <input type="color" id="color-ocean" value="#a8cbe6" />
             </label>
             <label class="color-item">
               <span>Land</span>
@@ -154,7 +159,7 @@
             </label>
             <label class="color-item">
               <span>Graticule</span>
-              <input type="color" id="color-graticule" value="#6e8699" />
+              <input type="color" id="color-graticule" value="#527ca0" />
             </label>
             <label class="color-item">
               <span>Cutout Edge</span>
@@ -162,7 +167,7 @@
             </label>
             <label class="color-item">
               <span>Rivers/Lakes</span>
-              <input type="color" id="color-water" value="#5a87a8" />
+              <input type="color" id="color-water" value="#3f78a8" />
             </label>
             <label class="color-item">
               <span>Labels</span>
@@ -176,25 +181,82 @@
 
           <div class="control">
             <div class="control-head">
-              <label for="border-width">Border Weight</label>
-              <span class="val" id="border-width-val">0.6 px</span>
+              <label for="border-width">Country Border Weight</label>
+              <span class="val" id="border-width-val">0.20 px</span>
             </div>
-            <input type="range" id="border-width" min="0" max="2.5" step="0.1" value="0.6" />
+            <input type="range" id="border-width" min="0" max="2.5" step="0.05" value="0.2" />
+          </div>
+
+          <div class="control">
+            <div class="control-head">
+              <label for="graticule-width">Graticule &amp; Strip Weight</label>
+              <span class="val" id="graticule-width-val">0.25 px</span>
+            </div>
+            <input type="range" id="graticule-width" min="0.05" max="1.5" step="0.05" value="0.25" />
           </div>
 
           <div class="checkbox-list">
             <label class="checkbox-row">
+              <input type="checkbox" id="show-stars" checked />
+              <span>Starfield background</span>
+            </label>
+            <div class="control" style="margin: 2px 0 6px;">
+              <div class="control-head">
+                <label for="star-density">Star Density</label>
+                <span class="val" id="star-density-val">100%</span>
+              </div>
+              <input type="range" id="star-density" min="0.3" max="2.0" step="0.1" value="1.0" />
+            </div>
+            <label class="checkbox-row">
+              <input type="checkbox" id="color-by-continent" checked />
+              <span>Color by continent (shaded by country)</span>
+            </label>
+            <div class="color-grid" id="continent-colors-grid" style="margin: 4px 0 8px;">
+              <label class="color-item">
+                <span>N. America</span>
+                <input type="color" id="color-cont-na" value="#7ca87b" />
+              </label>
+              <label class="color-item">
+                <span>S. America</span>
+                <input type="color" id="color-cont-sa" value="#d9b252" />
+              </label>
+              <label class="color-item">
+                <span>Europe</span>
+                <input type="color" id="color-cont-eu" value="#9682ba" />
+              </label>
+              <label class="color-item">
+                <span>Africa</span>
+                <input type="color" id="color-cont-af" value="#cc7452" />
+              </label>
+              <label class="color-item">
+                <span>Asia</span>
+                <input type="color" id="color-cont-as" value="#c46d85" />
+              </label>
+              <label class="color-item">
+                <span>Oceania</span>
+                <input type="color" id="color-cont-oc" value="#4fa8b0" />
+              </label>
+              <label class="color-item">
+                <span>Antarctica</span>
+                <input type="color" id="color-cont-an" value="#c4d4e3" />
+              </label>
+            </div>
+            <label class="checkbox-row">
               <input type="checkbox" id="vary-land" checked />
-              <span>Subtle tonal variation by country</span>
+              <span>Shade countries within each color</span>
             </label>
             <label class="checkbox-row">
               <input type="checkbox" id="show-graticule" checked />
               <span>Show graticule grid</span>
               <select id="graticule-step" class="inline-select">
-                <option value="15">15°</option>
-                <option value="30" selected>30°</option>
+                <option value="15" selected>15°</option>
+                <option value="30">30°</option>
                 <option value="45">45°</option>
               </select>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" id="show-graticule-labels" checked />
+              <span>Label lat/long lines</span>
             </label>
             <label class="checkbox-row">
               <input type="checkbox" id="show-strip-edge" checked />
@@ -234,8 +296,10 @@
           <div class="control">
             <label for="export-size">Canvas Format</label>
             <select id="export-size">
-              <option value="3000x3000" selected>Square Poster (3000 × 3000)</option>
-              <option value="3600x2400">Landscape 3:2 (3600 × 2400)</option>
+              <option value="3000x3000">Square Poster (3000 × 3000)</option>
+              <option value="3600x2400" selected>Landscape 3:2 (3600 × 2400)</option>
+              <option value="7200x4800">Wall Print 48×32" (7200 × 4800)</option>
+              <option value="9000x6000">Wall Print 60×40" (9000 × 6000)</option>
               <option value="2400x3600">Portrait 2:3 (2400 × 3600)</option>
               <option value="4961x3508">A2 Landscape (4961 × 3508)</option>
               <option value="3508x4961">A2 Portrait (3508 × 4961)</option>
