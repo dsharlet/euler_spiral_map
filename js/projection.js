@@ -279,14 +279,14 @@
       const step = Math.max(5, Number(stepDeg) || 30);
       const lines = [];
 
-      // 1. Parallels of latitude
+      // 1. Parallels of latitude (small +/-0.54 overshoot reaches strip edge without crossing into adjacent turns)
       for (let latDeg = -90 + step; latDeg < 90; latDeg += step) {
         const phi = latDeg * DEG2RAD;
         const uPhi = phi / wPhi;
-        const u0 = Math.max(-halfL, uPhi - 0.5);
-        const u1 = Math.min(halfL, uPhi + 0.5);
+        const u0 = Math.max(-halfL, uPhi - 0.54);
+        const u1 = Math.min(halfL, uPhi + 0.54);
         if (u1 - u0 < 1e-4) continue;
-        const segs = Math.max(36, Math.ceil((u1 - u0) * 100));
+        const segs = Math.max(40, Math.ceil((u1 - u0) * 100));
         const pts = [];
         for (let i = 0; i <= segs; i++) {
           const u = u0 + ((u1 - u0) * i) / segs;
@@ -310,16 +310,16 @@
             : `${Math.abs(lonDeg)}°${lonDeg > 0 ? "E" : "W"}`;
         for (let k = kMin; k <= kMax; k++) {
           const uMer = k + dLon / TWO_PI;
-          if (uMer < -halfL - 0.5 || uMer > halfL + 0.5) continue;
+          if (uMer < -halfL || uMer > halfL) continue;
           const phiCenter = wPhi * uMer;
-          const phiLo = Math.max(-HALF_PI, phiCenter - 0.5 * absWPhi);
-          const phiHi = Math.min(HALF_PI, phiCenter + 0.5 * absWPhi);
+          const phiLo = Math.max(-HALF_PI, phiCenter - 0.54 * absWPhi);
+          const phiHi = Math.min(HALF_PI, phiCenter + 0.54 * absWPhi);
           if (phiHi - phiLo < 1e-3) continue;
           const pts = [];
-          const segs = 12;
+          const segs = 14;
           for (let i = 0; i <= segs; i++) {
             const phi = phiLo + ((phiHi - phiLo) * i) / segs;
-            pts.push(projectNearU(centralLonRad + dLon, phi, clamp(uMer, -halfL, halfL)));
+            pts.push(projectNearU(centralLonRad + dLon, phi, uMer));
           }
           lines.push({ pts, kind: lonDeg === 0 ? "prime" : "meridian", deg: lonDeg, label });
         }
@@ -343,10 +343,10 @@
       for (const sp of specials) {
         const phi = sp.lat * DEG2RAD;
         const uPhi = phi / wPhi;
-        const u0 = Math.max(-halfL, uPhi - 0.5);
-        const u1 = Math.min(halfL, uPhi + 0.5);
+        const u0 = Math.max(-halfL, uPhi - 0.54);
+        const u1 = Math.min(halfL, uPhi + 0.54);
         if (u1 - u0 < 1e-4) continue;
-        const segs = Math.max(40, Math.ceil((u1 - u0) * 110));
+        const segs = Math.max(44, Math.ceil((u1 - u0) * 110));
         const pts = [];
         for (let i = 0; i <= segs; i++) {
           const u = u0 + ((u1 - u0) * i) / segs;
@@ -925,39 +925,55 @@
             : [];
         if (!lines.length) continue;
 
-        // Use midpoint of first segment to determine containing country & loop
-        const midLine = lines[0];
-        const midPt = midLine[Math.floor(midLine.length / 2)];
-        if (!midPt) continue;
-
-        const cMatch = lookupCountryAt ? lookupCountryAt(midPt[0], midPt[1]) : null;
-        const refLonRad = cMatch
-          ? cMatch.refLonRad
-          : centralLonRad + wrapRad(midPt[0] * DEG2RAD - centralLonRad);
-        const k = cMatch
-          ? cMatch.assignedLoop
-          : nominalLoop(midPt[0] * DEG2RAD, midPt[1] * DEG2RAD);
-
-        const uAnchor = cMatch ? cMatch.uAnchor : null;
-        const projectedLines = [];
-        for (const coords of lines) {
-          if (coords.length < 2) continue;
-          const unwrapped = unwrapRingToRad(coords, refLonRad, false);
-          // Densify open polyline (do NOT close last->first!)
-          const dense = [];
-          const maxStep = 2.0 * DEG2RAD;
-          for (let i = 0; i < unwrapped.length - 1; i++) {
-            const a = unwrapped[i];
-            const b = unwrapped[i + 1];
-            dense.push(a);
-            const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / maxStep));
-            for (let s = 1; s < n; s++) {
-              const f = s / n;
-              dense.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]);
-            }
+        // Sample start, midpoint, and end of the river so transboundary rivers spanning
+        // two loops appear cleanly inside countries on each loop (clipped to land in SVG)
+        const samplePts = [];
+        for (const seg of lines) {
+          if (!seg.length) continue;
+          samplePts.push(seg[0], seg[Math.floor(seg.length / 2)], seg[seg.length - 1]);
+        }
+        const loopTargets = new Map(); // k -> { k, refLonRad, uAnchor }
+        for (const pt of samplePts) {
+          const cMatch = lookupCountryAt ? lookupCountryAt(pt[0], pt[1]) : null;
+          if (!cMatch) continue;
+          if (!loopTargets.has(cMatch.assignedLoop)) {
+            loopTargets.set(cMatch.assignedLoop, {
+              k: cMatch.assignedLoop,
+              refLonRad: cMatch.refLonRad,
+              uAnchor: cMatch.uAnchor
+            });
           }
-          dense.push(unwrapped[unwrapped.length - 1]);
-          projectedLines.push(dense.map(([lo, la]) => lonLatToXY(lo, la, k, uAnchor)));
+        }
+        if (loopTargets.size === 0 && samplePts.length) {
+          const midPt = samplePts[Math.floor(samplePts.length / 2)];
+          const k = nominalLoop(midPt[0] * DEG2RAD, midPt[1] * DEG2RAD);
+          loopTargets.set(k, {
+            k,
+            refLonRad: centralLonRad + wrapRad(midPt[0] * DEG2RAD - centralLonRad),
+            uAnchor: null
+          });
+        }
+
+        const projectedLines = [];
+        for (const target of loopTargets.values()) {
+          for (const coords of lines) {
+            if (coords.length < 2) continue;
+            const unwrapped = unwrapRingToRad(coords, target.refLonRad, false);
+            const dense = [];
+            const maxStep = 2.0 * DEG2RAD;
+            for (let i = 0; i < unwrapped.length - 1; i++) {
+              const a = unwrapped[i];
+              const b = unwrapped[i + 1];
+              dense.push(a);
+              const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / maxStep));
+              for (let s = 1; s < n; s++) {
+                const f = s / n;
+                dense.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]);
+              }
+            }
+            dense.push(unwrapped[unwrapped.length - 1]);
+            projectedLines.push(dense.map(([lo, la]) => lonLatToXY(lo, la, target.k, target.uAnchor)));
+          }
         }
 
         if (projectedLines.length) {
@@ -1134,6 +1150,33 @@
       return borders;
     }
 
+    /**
+     * Place classic compass roses in open ocean basins, each rotated to point
+     * in the exact local geographic True North direction of the projection.
+     */
+    function buildOceanCompasses() {
+      const spots = [
+        { name: "North Pacific", lon: -172.5, lat: 22.5 },
+        { name: "South Pacific", lon: -157.5, lat: -37.5 },
+        { name: "Southern Ocean", lon: 112.5, lat: -52.5 }
+      ];
+      const compasses = [];
+      for (const s of spots) {
+        const lonRad = centralLonRad + wrapRad(s.lon * DEG2RAD - centralLonRad);
+        const latRad = s.lat * DEG2RAD;
+        const k = nominalLoop(lonRad, latRad);
+        const p0 = lonLatToXY(lonRad, latRad, k);
+        const pN = lonLatToXY(lonRad, latRad + 0.015, k);
+        const northDeg = (Math.atan2(pN[1] - p0[1], pN[0] - p0[0]) * 180) / Math.PI + 90;
+        compasses.push({
+          name: s.name,
+          xy: p0,
+          northDeg
+        });
+      }
+      return compasses;
+    }
+
     return {
       params: { loops, curvatureScale, centralLonRad, placementMode, rotationRad },
       spiral,
@@ -1142,6 +1185,7 @@
       buildOceanStripPolygon,
       buildGraticule,
       buildSpecialParallels,
+      buildOceanCompasses,
       projectCountries,
       projectLakes,
       projectRivers,

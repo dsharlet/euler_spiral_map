@@ -151,6 +151,7 @@
       showLakes: $("show-lakes").checked,
       showRivers: $("show-rivers").checked,
       showOceans: $("show-oceans").checked,
+      showCompasses: $("show-compasses").checked,
       showTropics: $("show-tropics").checked,
       labelScale: parseFloat($("label-scale").value),
       showGraticule: $("show-graticule").checked,
@@ -319,7 +320,7 @@
     const sinA = Math.sin(rad);
 
     // 1. Subtle denser band of faint pinpoint stars
-    const mwStarCount = Math.round(520 * density);
+    const mwStarCount = Math.round(1040 * density);
     elems.push(`    <g id="milky-way-stars">`);
     for (let i = 0; i < mwStarCount; i++) {
       const u1 = Math.max(1e-6, rng());
@@ -338,7 +339,7 @@
     elems.push(`    </g>`);
 
     // 2. Full-sky field stars
-    const fieldStarCount = Math.round(560 * density);
+    const fieldStarCount = Math.round(1120 * density);
     elems.push(`    <g id="field-stars">`);
     for (let i = 0; i < fieldStarCount; i++) {
       const sx = rng() * width;
@@ -351,7 +352,7 @@
     elems.push(`    </g>`);
 
     // 3. Brighter stars (clean circular points)
-    const heroCount = Math.round(22 * density);
+    const heroCount = Math.round(44 * density);
     elems.push(`    <g id="bright-stars">`);
     for (let i = 0; i < heroCount; i++) {
       const sx = (0.04 + rng() * 0.92) * width;
@@ -376,6 +377,7 @@
       oceanPoly,
       graticule,
       specialParallels,
+      compasses,
       countries,
       cutouts,
       stateBorders,
@@ -418,7 +420,7 @@
     const cutoutW = (gw * 1.25 * unitScale).toFixed(3);
     const cutoutDash = `${(2.8 * unitScale).toFixed(1)},${(2.2 * unitScale).toFixed(1)}`;
     const riverW = (0.55 * unitScale).toFixed(2);
-    const lakeStrokeW = (0.35 * unitScale).toFixed(2);
+    const lakeStrokeW = (0.12 * unitScale).toFixed(3);
     const haloW = (1.15 * lblScale).toFixed(2);
 
     // Pick readable halo color for land labels (contrasting with label text)
@@ -441,6 +443,16 @@
 
     const maskId = "strip-cutout-mask";
     const clipId = "ocean-strip-clip";
+    const landClipId = "countries-clip";
+
+    // Precompute country SVG paths once so we can reuse them for both #countries and #countries-clip
+    const countryPathData = [];
+    for (let i = 0; i < countries.length; i++) {
+      const c = countries[i];
+      if (!state.showAntarctica && (c.name === "Antarctica" || c.iso === "ATA")) continue;
+      const d = ringsToPathD(c.rings, mapPt, true);
+      if (d) countryPathData.push({ idx: i, c, d });
+    }
 
     // Simple 2D AABB collision avoidance for clean non-overlapping cartographic labels
     const placedBoxes = [];
@@ -469,6 +481,9 @@
     if (cosmic) lines.push(...cosmic.defs);
     lines.push(`    <clipPath id="${clipId}">`);
     lines.push(`      <path d="${oceanPathD}" />`);
+    lines.push("    </clipPath>");
+    lines.push(`    <clipPath id="${landClipId}">`);
+    lines.push(`      <path d="${countryPathData.map(item => item.d).join("")}" clip-rule="evenodd" />`);
     lines.push("    </clipPath>");
 
     // Mask: white = visible strip, black = space occupied by a country placed on another loop!
@@ -608,6 +623,70 @@
       lines.push("    </g>");
     }
 
+    if (state.showCompasses && compasses && compasses.length) {
+      const rMain = 14.5 * unitScale;
+      const rMinor = 8.2 * unitScale;
+      const rWaist = 2.6 * unitScale;
+      const rRing = 11.2 * unitScale;
+      const cStroke = (0.45 * unitScale).toFixed(2);
+      const nSize = (4.6 * unitScale).toFixed(1);
+      const nY = -(rMain + 3.4 * unitScale);
+
+      // Helper for a split-shaded cardinal needle pointing along (dx, dy)
+      const needle = (len, angDeg) => {
+        const a = (angDeg * Math.PI) / 180;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const rot = (x, y) => `${(x * ca - y * sa).toFixed(2)},${(x * sa + y * ca).toFixed(2)}`;
+        const leftHalf = `M${rot(0, 0)}L${rot(-rWaist * 0.72, -rWaist * 0.72)}L${rot(0, -len)}Z`;
+        const rightHalf = `M${rot(0, 0)}L${rot(rWaist * 0.72, -rWaist * 0.72)}L${rot(0, -len)}Z`;
+        return { leftHalf, rightHalf };
+      };
+
+      const nNeedle = needle(rMain * 1.15, 0);
+      const eNeedle = needle(rMain * 0.88, 90);
+      const sNeedle = needle(rMain * 0.88, 180);
+      const wNeedle = needle(rMain * 0.88, 270);
+
+      const minorPts = [45, 135, 225, 315].map(deg => {
+        const a = (deg * Math.PI) / 180;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const rot = (x, y) => `${(x * ca - y * sa).toFixed(2)},${(x * sa + y * ca).toFixed(2)}`;
+        return `M${rot(0, 0)}L${rot(-rWaist * 0.5, -rWaist * 0.5)}L${rot(0, -rMinor)}L${rot(rWaist * 0.5, -rWaist * 0.5)}Z`;
+      }).join("");
+
+      lines.push(`    <g id="ocean-compasses" clip-path="url(#${clipId})" opacity="0.76">`);
+      for (const cp of compasses) {
+        const [cxC, cyC] = mapPt(cp.xy[0], cp.xy[1]);
+        lines.push(
+          `      <g transform="translate(${cxC.toFixed(1)},${cyC.toFixed(1)}) rotate(${cp.northDeg.toFixed(1)})">`
+        );
+        lines.push(
+          `        <circle cx="0" cy="0" r="${rRing.toFixed(2)}" fill="none" stroke="${state.graticule}" stroke-width="${cStroke}" opacity="0.7" />`
+        );
+        lines.push(
+          `        <path d="${minorPts}" fill="${state.ocean}" stroke="${state.graticule}" stroke-width="${cStroke}" stroke-linejoin="round" />`
+        );
+        // Dark half of all 4 cardinal needles
+        lines.push(
+          `        <path d="${nNeedle.leftHalf}${eNeedle.leftHalf}${sNeedle.leftHalf}${wNeedle.leftHalf}" fill="${state.graticule}" stroke="${state.graticule}" stroke-width="${cStroke}" stroke-linejoin="round" />`
+        );
+        // Light half of all 4 cardinal needles
+        lines.push(
+          `        <path d="${nNeedle.rightHalf}${eNeedle.rightHalf}${sNeedle.rightHalf}${wNeedle.rightHalf}" fill="${state.ocean}" stroke="${state.graticule}" stroke-width="${cStroke}" stroke-linejoin="round" />`
+        );
+        // Center pin
+        lines.push(
+          `        <circle cx="0" cy="0" r="${(1.1 * unitScale).toFixed(2)}" fill="${state.ocean}" stroke="${state.graticule}" stroke-width="${cStroke}" />`
+        );
+        // North indicator "N"
+        lines.push(
+          `        <text x="0" y="${nY.toFixed(1)}" text-anchor="middle" dominant-baseline="central" fill="${state.graticule}" font-family="Georgia, 'Times New Roman', serif" font-size="${nSize}" font-weight="700">N</text>`
+        );
+        lines.push("      </g>");
+      }
+      lines.push("    </g>");
+    }
+
     if (state.showStripEdge) {
       lines.push(`    <path d="${oceanPathD}" fill="none" stroke="${state.graticule}" stroke-width="${stripEdgeW}" stroke-opacity="0.7" />`);
     }
@@ -623,25 +702,22 @@
 
     // Layer 4: Countries
     lines.push(`  <g id="countries" stroke="${state.border}" stroke-width="${borderW}" stroke-linejoin="round" stroke-linecap="round">`);
-    for (let i = 0; i < countries.length; i++) {
-      const c = countries[i];
-      if (!state.showAntarctica && (c.name === "Antarctica" || c.iso === "ATA")) continue;
-      const d = ringsToPathD(c.rings, mapPt, true);
-      if (!d) continue;
+    for (const item of countryPathData) {
+      const { idx, c, d } = item;
       const baseColor = (state.colorByContinent && state.continentColors && state.continentColors[c.continent])
         ? state.continentColors[c.continent]
         : state.land;
       const fill = state.varyLand ? varyHexColor(baseColor, c.mapColor) : baseColor;
       if (interactive) {
-        const extra = ` class="country-path" data-idx="${i}"`;
+        const extra = ` class="country-path" data-idx="${idx}"`;
         lines.push(`    <path${extra} d="${d}" fill="${fill}" fill-rule="evenodd" />`);
       } else {
-        lines.push(`    <path id="country-${escapeXml(c.iso || String(i))}" data-name="${escapeXml(c.name)}" d="${d}" fill="${fill}" fill-rule="evenodd" />`);
+        lines.push(`    <path id="country-${escapeXml(c.iso || String(idx))}" data-name="${escapeXml(c.name)}" d="${d}" fill="${fill}" fill-rule="evenodd" />`);
       }
     }
     lines.push("  </g>");
 
-    // Layer 4b: US & Canada State / Province Borders
+    // Layer 4b: US & Canada State / Province Borders (clipped to land)
     if (state.showStateBorders && stateBorders && stateBorders.length && state.borderWidth > 0) {
       const sbParts = [];
       for (const sb of stateBorders) {
@@ -652,30 +728,40 @@
         const stateW = (state.borderWidth * 0.55 * unitScale).toFixed(3);
         const stateDash = `${(2.0 * unitScale).toFixed(1)},${(1.4 * unitScale).toFixed(1)}`;
         lines.push(
-          `  <g id="state-borders" fill="none" stroke="${state.border}" stroke-width="${stateW}" stroke-dasharray="${stateDash}" stroke-opacity="0.62" stroke-linecap="round" stroke-linejoin="round">`
+          `  <g id="state-borders" clip-path="url(#${landClipId})" fill="none" stroke="${state.border}" stroke-width="${stateW}" stroke-dasharray="${stateDash}" stroke-opacity="0.62" stroke-linecap="round" stroke-linejoin="round">`
         );
         lines.push(`    <path d="${sbParts.join("")}" />`);
         lines.push("  </g>");
       }
     }
 
-    // Layer 5: Major Rivers
+    // Layer 5: Major Rivers (clipped strictly to land, width scaled delicately by Natural Earth scalerank)
     if (state.showRivers && rivers && rivers.length) {
-      const riverParts = [];
+      const rankBuckets = new Map();
       for (const r of rivers) {
         const d = ringsToPathD(r.lines, mapPt, false);
-        if (d) riverParts.push(d);
+        if (!d) continue;
+        const rk = Math.max(1, Math.min(6, Math.round(r.rank || 4)));
+        if (!rankBuckets.has(rk)) rankBuckets.set(rk, []);
+        rankBuckets.get(rk).push(d);
       }
-      if (riverParts.length) {
+      if (rankBuckets.size) {
+        const rankWeights = { 1: 0.36, 2: 0.28, 3: 0.22, 4: 0.17, 5: 0.14, 6: 0.11 };
+        const rankOpacities = { 1: 0.90, 2: 0.85, 3: 0.78, 4: 0.72, 5: 0.65, 6: 0.58 };
         lines.push(
-          `  <g id="rivers" fill="none" stroke="${state.water}" stroke-width="${riverW}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.88">`
+          `  <g id="rivers" clip-path="url(#${landClipId})" fill="none" stroke="${state.water}" stroke-linecap="round" stroke-linejoin="round">`
         );
-        lines.push(`    <path d="${riverParts.join("")}" />`);
+        for (const rk of [6, 5, 4, 3, 2, 1]) {
+          const parts = rankBuckets.get(rk);
+          if (!parts) continue;
+          const w = (rankWeights[rk] * unitScale).toFixed(3);
+          lines.push(`    <path d="${parts.join("")}" stroke-width="${w}" stroke-opacity="${rankOpacities[rk]}" />`);
+        }
         lines.push("  </g>");
       }
     }
 
-    // Layer 6: Large Lakes
+    // Layer 6: Large Lakes (clipped strictly to projected country land)
     if (state.showLakes && lakes && lakes.length) {
       const lakeParts = [];
       for (const lk of lakes) {
@@ -684,23 +770,21 @@
       }
       if (lakeParts.length) {
         lines.push(
-          `  <g id="lakes" fill="${state.ocean}" stroke="${state.water}" stroke-width="${lakeStrokeW}" stroke-linejoin="round">`
+          `  <g id="lakes" clip-path="url(#${landClipId})" fill="${state.ocean}" stroke="${state.water}" stroke-width="${lakeStrokeW}" stroke-linejoin="round">`
         );
         lines.push(`    <path d="${lakeParts.join("")}" fill-rule="evenodd" />`);
         lines.push("  </g>");
       }
     }
 
-    // Layer 7: Country Labels (calibrated for 4-5 ft wall prints, tight collision avoidance)
+    // Prepare Layer 7: Country Labels (run collision first so countries have priority over city labels)
+    const countryLabelLines = [];
     if (state.showCountryLabels) {
       const sortedCountries = countries
         .filter(c => state.showAntarctica || (c.name !== "Antarctica" && c.iso !== "ATA"))
         .slice()
         .sort((a, b) => (b.areaScore || 0) - (a.areaScore || 0));
 
-      lines.push(
-        `  <g id="country-labels" text-anchor="middle" dominant-baseline="central" fill="${state.label}" stroke="${labelHalo}" stroke-width="${haloW}" stroke-linejoin="round" stroke-opacity="0.62" paint-order="stroke" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="600">`
-      );
       for (const c of sortedCountries) {
         if (!c.labelXY) continue;
         const [lx, ly] = mapPt(c.labelXY[0], c.labelXY[1]);
@@ -714,30 +798,28 @@
         const maxLen = Math.max(...wrapped.map(s => s.length));
         const estW = maxLen * (fontSize * 0.56 + tracking * 0.65);
         const estH = wrapped.length * fontSize * 1.12;
-        // Try center, then tiny vertical nudges so crowded regions (Europe, Caribbean) fit more names
         const nudges = [0, -estH * 0.75, estH * 0.75];
         for (const dy of nudges) {
           if (tryPlaceBox(lx, ly + dy, estW, estH, 0.8 * unitScale)) {
-            lines.push(
+            countryLabelLines.push(
               buildTextElement("    ", lx, ly + dy, wrapped, fontSize, ` letter-spacing="${tracking.toFixed(1)}"`)
             );
             break;
           }
         }
       }
-      lines.push("  </g>");
     }
 
-    // Layer 8 & 9: Large Cities (crisp wall-print markers + 4-direction collision-avoided labels)
+    // Prepare Layer 7b & 9: Large Cities (markers + 4-direction collision-avoided labels)
+    const cityMarkerLines = [];
+    const cityLabelLines = [];
     if (state.showCities && cities && cities.length) {
-      const dotR = (0.85 * unitScale).toFixed(2);
-      const capOuterR = (1.35 * unitScale).toFixed(2);
-      const capInnerR = (0.50 * unitScale).toFixed(2);
-      const capStrokeW = (0.45 * unitScale).toFixed(2);
-      const cityOffset = 2.2 * unitScale;
-
-      const markerLines = [];
-      const labelLines = [];
+      const dotR = (0.42 * unitScale).toFixed(2);
+      const capOuterR = (0.68 * unitScale).toFixed(2);
+      const capInnerR = (0.25 * unitScale).toFixed(2);
+      const capStrokeW = (0.22 * unitScale).toFixed(2);
+      const dotStrokeW = (0.16 * unitScale).toFixed(2);
+      const cityOffset = 1.3 * unitScale;
 
       for (const ct of cities) {
         const [cxPt, cyPt] = mapPt(ct.xy[0], ct.xy[1]);
@@ -747,7 +829,6 @@
         const estW = maxCityLen * (cityFs * 0.54);
         const estH = wrappedCity.length * cityFs * 1.12;
 
-        // Try 4 candidate label placements: right, left, above, below
         const candidates = [
           { tx: cxPt + cityOffset + estW * 0.5, ty: cyPt, sx: cxPt + cityOffset, sy: cyPt, anchor: "start" },
           { tx: cxPt - cityOffset - estW * 0.5, ty: cyPt, sx: cxPt - cityOffset, sy: cyPt, anchor: "end" },
@@ -759,40 +840,50 @@
         for (const cand of candidates) {
           if (tryPlaceBox(cand.tx, cand.ty, estW, estH, 0.7 * unitScale)) {
             const extra = cand.anchor === "start" ? "" : ` text-anchor="${cand.anchor}"`;
-            labelLines.push(buildTextElement("    ", cand.sx, cand.sy, wrappedCity, cityFs, extra));
+            cityLabelLines.push(buildTextElement("    ", cand.sx, cand.sy, wrappedCity, cityFs, extra));
             placed = true;
             break;
           }
         }
 
-        // Draw marker for capitals, world cities, and any city whose label fit
         if (placed || ct.isCapital || ct.isWorldCity) {
           if (ct.isCapital) {
-            markerLines.push(
+            cityMarkerLines.push(
               `    <circle cx="${cxPt.toFixed(1)}" cy="${cyPt.toFixed(1)}" r="${capOuterR}" fill="${labelHalo}" stroke="${state.city}" stroke-width="${capStrokeW}" />`
             );
-            markerLines.push(
+            cityMarkerLines.push(
               `    <circle cx="${cxPt.toFixed(1)}" cy="${cyPt.toFixed(1)}" r="${capInnerR}" fill="${state.city}" />`
             );
           } else {
-            markerLines.push(
-              `    <circle cx="${cxPt.toFixed(1)}" cy="${cyPt.toFixed(1)}" r="${dotR}" fill="${state.city}" stroke="${labelHalo}" stroke-width="${(0.32 * unitScale).toFixed(2)}" />`
+            cityMarkerLines.push(
+              `    <circle cx="${cxPt.toFixed(1)}" cy="${cyPt.toFixed(1)}" r="${dotR}" fill="${state.city}" stroke="${labelHalo}" stroke-width="${dotStrokeW}" />`
             );
           }
         }
       }
+    }
 
+    // Emit city icons BELOW all label text in SVG z-order
+    if (cityMarkerLines.length) {
       lines.push(`  <g id="cities">`);
-      lines.push(...markerLines);
+      lines.push(...cityMarkerLines);
       lines.push("  </g>");
+    }
 
-      if (labelLines.length) {
-        lines.push(
-          `  <g id="city-labels" text-anchor="start" dominant-baseline="central" fill="${state.label}" stroke="${labelHalo}" stroke-width="${(0.95 * lblScale).toFixed(2)}" stroke-linejoin="round" stroke-opacity="0.72" paint-order="stroke" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="400">`
-        );
-        lines.push(...labelLines);
-        lines.push("  </g>");
-      }
+    if (countryLabelLines.length) {
+      lines.push(
+        `  <g id="country-labels" text-anchor="middle" dominant-baseline="central" fill="${state.label}" stroke="${labelHalo}" stroke-width="${haloW}" stroke-linejoin="round" stroke-opacity="0.62" paint-order="stroke" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="600">`
+      );
+      lines.push(...countryLabelLines);
+      lines.push("  </g>");
+    }
+
+    if (cityLabelLines.length) {
+      lines.push(
+        `  <g id="city-labels" text-anchor="start" dominant-baseline="central" fill="${state.label}" stroke="${labelHalo}" stroke-width="${(0.95 * lblScale).toFixed(2)}" stroke-linejoin="round" stroke-opacity="0.72" paint-order="stroke" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-weight="400">`
+      );
+      lines.push(...cityLabelLines);
+      lines.push("  </g>");
     }
 
     // Layer 10: Optional Poster Title Block
@@ -878,6 +969,7 @@
     const oceanPoly = proj.buildOceanStripPolygon();
     const graticule = state.showGraticule ? proj.buildGraticule(state.graticuleStep) : [];
     const specialParallels = state.showTropics ? proj.buildSpecialParallels() : [];
+    const compasses = state.showCompasses ? proj.buildOceanCompasses() : [];
     const { countries, cutouts, countryByCode, lookupCountryAt } = proj.projectCountries(currentGeoJSON);
     const maxWaterRank = state.resolution === "50m" ? 5 : 3;
     const stateBorders = state.showStateBorders
@@ -895,6 +987,7 @@
       oceanPoly,
       graticule,
       specialParallels,
+      compasses,
       countries,
       cutouts,
       stateBorders,
@@ -1096,7 +1189,7 @@
 
     const changeIds = [
       "placement-mode", "invert-slope", "resolution",
-      "show-country-labels", "show-cities", "city-density", "show-state-borders", "show-lakes", "show-rivers", "show-oceans", "show-tropics",
+      "show-country-labels", "show-cities", "city-density", "show-state-borders", "show-lakes", "show-rivers", "show-oceans", "show-compasses", "show-tropics",
       "color-bg", "color-ocean", "color-land", "color-border", "color-graticule", "color-cutout",
       "color-water", "color-label", "color-city",
       "color-by-continent", "color-cont-na", "color-cont-sa", "color-cont-eu", "color-cont-af", "color-cont-as", "color-cont-oc", "color-cont-an",
