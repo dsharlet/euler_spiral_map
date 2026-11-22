@@ -738,12 +738,16 @@
 
         const isAntarctica = name === "Antarctica" || iso === "ATA";
         const usePolarCap = isAntarctica && !isOblique;
-        const polyClusters = isAntarctica ? [allPolygons] : clusterPolygons(allPolygons, 25.0);
+        // Place each disconnected polygon (island / mainland) independently on the loop
+        // that best covers it so islands (e.g. northern Canada's Arctic Archipelago) sit
+        // cleanly inside their own ocean strip rather than floating in the gap between spirals.
+        const polyClusters = usePolarCap ? [allPolygons] : allPolygons.map(p => [p]);
 
-        // Identify the primary (largest-area) cluster so only it receives the country label
+        // Identify the primary (largest-area) polygon so only it receives the country label
         const clusterAreas = polyClusters.map(cl =>
           cl.reduce((acc, poly) => acc + Math.max(ringStats(poly[0]).area, 1e-6), 0)
         );
+        const totalCountryGeoArea = clusterAreas.reduce((a, b) => a + b, 0);
         let primaryIdx = 0;
         for (let ci = 1; ci < clusterAreas.length; ci++) {
           if (clusterAreas[ci] > clusterAreas[primaryIdx]) primaryIdx = ci;
@@ -970,7 +974,10 @@
             let continent = rawContinent;
             const geoLonDeg = (wrapRad(geoRefLonRad) * 180) / Math.PI;
             const cLatDeg = (geoCentroidLatRad * 180) / Math.PI;
-            if (continent === "Seven seas (open ocean)" || (!isPrimary && continent === "Europe")) {
+            if (
+              continent === "Seven seas (open ocean)" ||
+              (!isPrimary && continent === "Europe" && name !== "Russia" && (geoLonDeg < -30 || cLatDeg < 25))
+            ) {
               if (cLatDeg < -60) continent = "Antarctica";
               else if (geoLonDeg > -85 && geoLonDeg < -30 && cLatDeg < 15) continent = "South America";
               else if (geoLonDeg > -170 && geoLonDeg < -50 && cLatDeg >= 15) continent = "North America";
@@ -988,7 +995,7 @@
               mapColor,
               labelRank,
               popEst,
-              areaScore: geoArea,
+              areaScore: isPrimary ? totalCountryGeoArea : geoArea,
               assignedLoop,
               protrudes,
               cutoutLoops,
