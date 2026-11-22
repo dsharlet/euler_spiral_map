@@ -443,7 +443,7 @@
     const gratStrongW = (gw * 1.65 * unitScale).toFixed(3);
     const tropicW = (gw * 1.25 * unitScale).toFixed(3);
     const tropicDash = `${(3.8 * unitScale).toFixed(1)},${(2.8 * unitScale).toFixed(1)}`;
-    const stripEdgeW = (gw * 1.55 * unitScale).toFixed(3);
+    const stripEdgeW = (Math.max(1.1, gw * 4.5) * unitScale).toFixed(3);
     const cutoutW = (gw * 1.25 * unitScale).toFixed(3);
     const cutoutDash = `${(2.8 * unitScale).toFixed(1)},${(2.2 * unitScale).toFixed(1)}`;
     const riverW = (0.55 * unitScale).toFixed(2);
@@ -715,7 +715,7 @@
     }
 
     if (state.showStripEdge) {
-      lines.push(`    <path d="${oceanPathD}" fill="none" stroke="${state.graticule}" stroke-width="${stripEdgeW}" stroke-opacity="0.7" />`);
+      lines.push(`    <path d="${oceanPathD}" fill="none" stroke="${state.graticule}" stroke-width="${stripEdgeW}" stroke-opacity="0.85" stroke-linejoin="round" />`);
     }
     lines.push("  </g>");
 

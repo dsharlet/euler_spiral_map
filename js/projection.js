@@ -527,9 +527,9 @@
 
     /**
      * Sutherland-Hodgman polygon clipping in (uMer, v) space against:
-     *   v in [-1, +1]  and  slopeSign * uMer + 0.5*v in [-halfL, +halfL]
+     *   v in [-vLimit, +vLimit]  and  slopeSign * uMer + 0.5*v in [-halfL, +halfL]
      */
-    function clipPolygonUV(ring) {
+    function clipPolygonUV(ring, vLimit = 1.0) {
       const clipEdge = (poly, insideFn, intersectFn) => {
         if (!poly.length) return [];
         const out = [];
@@ -553,8 +553,8 @@
       const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 
       let poly = ring;
-      poly = clipEdge(poly, p => p[1] >= -1, (a, b) => lerp(a, b, (-1 - a[1]) / (b[1] - a[1])));
-      poly = clipEdge(poly, p => p[1] <= 1, (a, b) => lerp(a, b, (1 - a[1]) / (b[1] - a[1])));
+      poly = clipEdge(poly, p => p[1] >= -vLimit, (a, b) => lerp(a, b, (-vLimit - a[1]) / (b[1] - a[1])));
+      poly = clipEdge(poly, p => p[1] <= vLimit, (a, b) => lerp(a, b, (vLimit - a[1]) / (b[1] - a[1])));
       poly = clipEdge(
         poly,
         p => slopeSign * p[0] + 0.5 * p[1] >= -halfL,
@@ -962,7 +962,9 @@
               const ghostRingsXY = [];
               for (const poly of unwrappedPolys) {
                 const outerUV = poly[0].map(([lo, la]) => lonLatToUV(lo, la, k));
-                const clippedOuter = clipPolygonUV(outerUV);
+                // Slightly pad vLimit (1.15) so the cutout mask extends cleanly past the
+                // ocean strip's outer edge near the equator without leaving a hairline sliver.
+                const clippedOuter = clipPolygonUV(outerUV, 1.15);
                 if (clippedOuter.length >= 3) {
                   const outerRad = densifyLonLatRing(
                     clippedOuter.map(([u, v]) => uvToLonLat(u, v, k)),
@@ -972,7 +974,7 @@
 
                   for (let h = 1; h < poly.length; h++) {
                     const holeUV = poly[h].map(([lo, la]) => lonLatToUV(lo, la, k));
-                    const clippedHole = clipPolygonUV(holeUV);
+                    const clippedHole = clipPolygonUV(holeUV, 1.15);
                     if (clippedHole.length >= 3) {
                       const holeRad = densifyLonLatRing(
                         clippedHole.map(([u, v]) => uvToLonLat(u, v, k)),
