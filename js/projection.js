@@ -285,8 +285,30 @@
       const uMin = -halfL - 0.5;
       const uSpan = loops + 1.0;
       const steps = Math.max(600, Math.ceil(uSpan * 220));
+      const northPoleU = slopeSign * halfL;
+      const southPoleU = -slopeSign * halfL;
       const northEdge = [];
       const southEdge = [];
+
+      const projectEdgePt = (lonRad, lat, u) => {
+        if (lat >= HALF_PI - 1e-6) {
+          return projectOnPolarCap(lonRad, HALF_PI, northPoleU);
+        }
+        if (lat <= -HALF_PI + 1e-6) {
+          return projectOnPolarCap(lonRad, -HALF_PI, southPoleU);
+        }
+        if (lat > 75 * DEG2RAD) {
+          const t = smoothstep(75 * DEG2RAD, HALF_PI, lat);
+          const uBlend = (1 - t) * clamp(u, -halfL, halfL) + t * northPoleU;
+          return projectNearU(lonRad, lat, uBlend);
+        }
+        if (lat < -75 * DEG2RAD) {
+          const t = smoothstep(75 * DEG2RAD, HALF_PI, -lat);
+          const uBlend = (1 - t) * clamp(u, -halfL, halfL) + t * southPoleU;
+          return projectNearU(lonRad, lat, uBlend);
+        }
+        return projectNearU(lonRad, lat, u);
+      };
 
       for (let i = 0; i <= steps; i++) {
         const u = uMin + (uSpan * i) / steps;
@@ -294,8 +316,8 @@
         const lonRad = centralLonRad + wLam * u;
         const latN = clamp(phiC + 0.5 * absWPhi, -HALF_PI, HALF_PI);
         const latS = clamp(phiC - 0.5 * absWPhi, -HALF_PI, HALF_PI);
-        northEdge.push(projectNearU(lonRad, latN, u));
-        southEdge.push(projectNearU(lonRad, latS, u));
+        northEdge.push(projectEdgePt(lonRad, latN, u));
+        southEdge.push(projectEdgePt(lonRad, latS, u));
       }
       southEdge.reverse();
       return northEdge.concat(southEdge);
