@@ -330,36 +330,30 @@
      */
     function traceObliqueCurve(geoPts, kind, deg, label) {
       const out = [];
-      let curK = null;
       let curPts = [];
-      let prevLo = null;
       for (let i = 0; i < geoPts.length; i++) {
         const [lo, la] = worldToObliqueRad(geoPts[i][0], geoPts[i][1]);
         const dLon = wrapRad(lo - centralLonRad);
         const k = nominalLoop(centralLonRad + dLon, la);
         const uMer = k + dLon / TWO_PI;
-        if (uMer < -halfL - 0.125 || uMer > halfL + 0.125) {
+        if (uMer < -halfL - 0.5 || uMer > halfL + 0.5) {
           if (curPts.length >= 2) out.push({ pts: curPts, kind, deg, label });
           curPts = [];
-          curK = null;
-          prevLo = null;
           continue;
         }
-        const unwrappedLo = prevLo !== null ? prevLo + wrapRad(lo - prevLo) : centralLonRad + dLon;
-        const jumpedLoop = curK !== null && k !== curK;
-        const jumpedLon = prevLo !== null && Math.abs(wrapRad(lo - prevLo)) > 0.6;
-        if (jumpedLoop || jumpedLon) {
-          if (curPts.length >= 2) out.push({ pts: curPts, kind, deg, label });
-          curPts = [];
-          prevLo = centralLonRad + dLon;
-          curK = k;
-        } else if (curK === null) {
-          curK = k;
-          prevLo = centralLonRad + dLon;
-        } else {
-          prevLo = unwrappedLo;
+        const xy = Math.abs(uMer) >= halfL
+          ? projectOnPolarCap(centralLonRad + dLon, la, uMer > 0 ? halfL : -halfL)
+          : lonLatToXY(centralLonRad + dLon, la, k);
+        if (curPts.length > 0) {
+          const prev = curPts[curPts.length - 1];
+          // Consecutive 2.5 deg samples are <= 0.044 rad apart; split on any larger jump
+          // so crossing a loop boundary near a polar cap never draws a stray chord.
+          if (Math.hypot(xy[0] - prev[0], xy[1] - prev[1]) > 0.09) {
+            if (curPts.length >= 2) out.push({ pts: curPts, kind, deg, label });
+            curPts = [];
+          }
         }
-        curPts.push(lonLatToXY(prevLo, la, curK));
+        curPts.push(xy);
       }
       if (curPts.length >= 2) out.push({ pts: curPts, kind, deg, label });
       return out;
@@ -787,8 +781,10 @@
         const ri = polygons[i][0];
         for (let j = i + 1; j < n; j++) {
           const bj = bboxes[j];
-          let dLonBox = Math.max(0, Math.max(bi[0] - bj[1], bj[0] - bi[1]));
-          if (dLonBox > 180) dLonBox = Math.max(0, 360 - dLonBox);
+          const g0 = Math.max(0, Math.max(bi[0] - bj[1], bj[0] - bi[1]));
+          const gPlus = Math.max(0, Math.max(bi[0] - (bj[1] + 360), (bj[0] + 360) - bi[1]));
+          const gMinus = Math.max(0, Math.max(bi[0] - (bj[1] - 360), (bj[0] - 360) - bi[1]));
+          const dLonBox = Math.min(g0, gPlus, gMinus);
           const dLatBox = Math.max(0, Math.max(bi[2] - bj[3], bj[2] - bi[3]));
           const avgLatRad = 0.25 * (bi[2] + bi[3] + bj[2] + bj[3]) * DEG2RAD;
           const cosLat = Math.cos(avgLatRad);
@@ -869,6 +865,99 @@
     }
 
     /**
+     * Seamlessly stitch polygon pairs that Natural Earth splits along the +/-180 deg
+     * antimeridian (e.g. Russia's Chukotka Peninsula, Wrangel Island, and Fiji) into
+     * single continuous rings so no artificial vertical border line appears at 180 deg.
+     */
+    function stitchAntimeridianPolygons(polygons) {
+      if (polygons.length <= 1) return polygons;
+
+      const findSeam = (ring, side) => {
+        const last = ring.length - 1;
+        const pts =
+          last > 0 && ring[0][0] === ring[last][0] && ring[0][1] === ring[last][1]
+            ? ring.slice(0, last)
+            : ring;
+        const n = pts.length;
+        if (n < 3) return null;
+        let onCount = 0;
+        const on = new Uint8Array(n);
+        for (let i = 0; i < n; i++) {
+          if (side > 0 ? pts[i][0] >= 179.999 : pts[i][0] <= -179.999) {
+            on[i] = 1;
+            onCount++;
+          }
+        }
+        if (onCount < 2 || onCount === n) return null;
+        let s0 = -1, s1 = -1, runs = 0;
+        for (let i = 0; i < n; i++) {
+          if (on[i] && !on[(i - 1 + n) % n]) {
+            runs++;
+            if (runs > 1) return null;
+            s0 = i;
+            let j = i;
+            while (on[(j + 1) % n]) j = (j + 1) % n;
+            s1 = j;
+          }
+        }
+        if (runs !== 1) return null;
+        return { pts, s0, s1, lat0: pts[s0][1], lat1: pts[s1][1] };
+      };
+
+      const eastList = [];
+      const westList = [];
+      for (let i = 0; i < polygons.length; i++) {
+        const se = findSeam(polygons[i][0], 1);
+        if (se) eastList.push({ idx: i, seam: se });
+        const sw = findSeam(polygons[i][0], -1);
+        if (sw) westList.push({ idx: i, seam: sw });
+      }
+      if (!eastList.length || !westList.length) return polygons;
+
+      const used = new Uint8Array(polygons.length);
+      const outPolys = [];
+      for (const e of eastList) {
+        if (used[e.idx]) continue;
+        for (const w of westList) {
+          if (used[w.idx] || w.idx === e.idx) continue;
+          if (
+            Math.abs(e.seam.lat0 - w.seam.lat1) < 0.015 &&
+            Math.abs(e.seam.lat1 - w.seam.lat0) < 0.015
+          ) {
+            const ePts = e.seam.pts;
+            const wPts = w.seam.pts;
+            const en = ePts.length;
+            const wn = wPts.length;
+            const merged = [];
+            let k = e.seam.s1;
+            while (true) {
+              merged.push(ePts[k]);
+              if (k === e.seam.s0) break;
+              k = (k + 1) % en;
+            }
+            k = (w.seam.s1 + 1) % wn;
+            while (k !== w.seam.s0) {
+              merged.push([wPts[k][0] + 360, wPts[k][1]]);
+              k = (k + 1) % wn;
+            }
+            merged.push(merged[0]);
+            const holes = polygons[e.idx].slice(1).concat(
+              polygons[w.idx].slice(1).map(h => h.map(p => [p[0] + 360, p[1]]))
+            );
+            outPolys.push([merged, ...holes]);
+            used[e.idx] = 1;
+            used[w.idx] = 1;
+            break;
+          }
+        }
+      }
+      for (let i = 0; i < polygons.length; i++) {
+        if (!used[i]) outPolys.push(polygons[i]);
+      }
+      return outPolys;
+    }
+
+    /**
      * Project all countries intact onto their assigned loop, and compute exact
      * missing-space cutouts for every other loop they overlap.
      * Also returns a spatial/code lookup table so cities, lakes, and rivers
@@ -897,10 +986,11 @@
 
         const isAntarctica = name === "Antarctica" || iso === "ATA";
         const usePolarCap = isAntarctica && !isOblique;
+        const stitchedPolygons = isAntarctica ? allPolygons : stitchAntimeridianPolygons(allPolygons);
         // Group closely adjacent islands (e.g. New Zealand's North & South Islands) while
         // keeping distant archipelagos (e.g. northern Canada's Arctic islands) independent
         // so they land cleanly on their own local ocean strip.
-        const polyClusters = usePolarCap ? [allPolygons] : clusterPolygons(allPolygons, 0.75, 15.0);
+        const polyClusters = usePolarCap ? [stitchedPolygons] : clusterPolygons(stitchedPolygons, 0.75, 15.0);
 
         // Identify the primary (largest-area) polygon so only it receives the country label
         const clusterAreas = polyClusters.map(cl =>
@@ -1600,9 +1690,9 @@
      */
     function buildOceanCompasses() {
       const spots = [
-        { name: "North Pacific", lon: -157.5, lat: 37.5 },
-        { name: "South Pacific", lon: -157.5, lat: -37.5 },
-        { name: "Southern Ocean", lon: -157.5, lat: -57.5 }
+        { name: "East Pacific", lon: -127.5, lat: 7.5 },
+        { name: "South Pacific", lon: -142.5, lat: -52.5 },
+        { name: "Indian Ocean", lon: 67.5, lat: -37.5 }
       ];
       const compasses = [];
       for (const s of spots) {

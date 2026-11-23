@@ -1273,9 +1273,9 @@
     };
 
     const POLE_PRESETS = {
-      geographic: { poleLat: 90, poleLon: 0, centralLon: 90, invertSlope: true },
-      "ocean-1": { poleLat: 50, poleLon: -165, centralLon: -100, invertSlope: true },
-      "ocean-2": { poleLat: 30, poleLon: 150, centralLon: 0, invertSlope: false }
+      geographic: { poleLat: 90, poleLon: 0, centralLon: 40, invertSlope: true },
+      "ocean-1": { poleLat: 10, poleLon: -120, centralLon: -125, invertSlope: false },
+      "ocean-2": { poleLat: 15, poleLon: 70, centralLon: -60, invertSlope: true }
     };
 
     $("pole-preset").addEventListener("change", () => {

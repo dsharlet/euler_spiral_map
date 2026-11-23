@@ -37,9 +37,9 @@
           <div class="control">
             <div class="control-head">
               <label for="loops">Spiral Loops</label>
-              <span class="val" id="loops-val">3.0</span>
+              <span class="val" id="loops-val">2.0</span>
             </div>
-            <input type="range" id="loops" min="1.5" max="12" step="0.5" value="3" />
+            <input type="range" id="loops" min="1.5" max="12" step="0.5" value="2" />
           </div>
 
           <div class="control">
@@ -51,7 +51,7 @@
           </div>
 
           <label class="checkbox-row" style="margin-bottom: 11px;">
-            <input type="checkbox" id="invert-slope" checked />
+            <input type="checkbox" id="invert-slope" />
             <span>Negate spiral slope (reverse winding)</span>
           </label>
 
@@ -66,9 +66,9 @@
           <div class="control">
             <label for="pole-preset">Spiral Poles</label>
             <select id="pole-preset">
-              <option value="geographic" selected>Geographic Poles (90°N / 90°S)</option>
-              <option value="ocean-1">Ocean-Optimized #1 (86.4% ocean)</option>
-              <option value="ocean-2">Ocean-Optimized #2 (85.9% ocean)</option>
+              <option value="geographic">Geographic Poles (90°N / 90°S)</option>
+              <option value="ocean-1" selected>Ocean-Optimized #1 (97.1% ocean)</option>
+              <option value="ocean-2">Ocean-Optimized #2 (95.0% ocean)</option>
               <option value="custom">Custom Oblique Poles</option>
             </select>
           </div>
@@ -77,33 +77,33 @@
             <div class="control">
               <div class="control-head">
                 <label for="pole-lat">Pole Lat</label>
-                <span class="val" id="pole-lat-val">90°N</span>
+                <span class="val" id="pole-lat-val">10°N</span>
               </div>
-              <input type="range" id="pole-lat" min="0" max="90" step="1" value="90" />
+              <input type="range" id="pole-lat" min="0" max="90" step="1" value="10" />
             </div>
             <div class="control">
               <div class="control-head">
                 <label for="pole-lon">Pole Lon</label>
-                <span class="val" id="pole-lon-val">0°</span>
+                <span class="val" id="pole-lon-val">-120°</span>
               </div>
-              <input type="range" id="pole-lon" min="-180" max="180" step="5" value="0" />
+              <input type="range" id="pole-lon" min="-180" max="180" step="5" value="-120" />
             </div>
           </div>
 
           <div class="control">
             <div class="control-head">
               <label for="central-lon">Central Longitude</label>
-              <span class="val" id="central-lon-val">90°</span>
+              <span class="val" id="central-lon-val">-130°</span>
             </div>
-            <input type="range" id="central-lon" min="-180" max="180" step="5" value="90" />
+            <input type="range" id="central-lon" min="-180" max="180" step="5" value="-130" />
           </div>
 
           <div class="control">
             <div class="control-head">
               <label for="rotation">Poster Rotation</label>
-              <span class="val" id="rotation-val">32°</span>
+              <span class="val" id="rotation-val">80°</span>
             </div>
-            <input type="range" id="rotation" min="-180" max="180" step="1" value="32" />
+            <input type="range" id="rotation" min="-180" max="180" step="1" value="80" />
           </div>
 
           <div class="control">
@@ -338,10 +338,10 @@
               <option value="3000x3000">Square Poster (3000 × 3000)</option>
               <option value="3600x2400">Landscape 3:2 (3600 × 2400)</option>
               <option value="3840x2160">Landscape 16:9 (3840 × 2160)</option>
-              <option value="7200x3600" selected>Wall Print 48×24" (7200 × 3600)</option>
+              <option value="7200x3600">Wall Print 48×24" (7200 × 3600)</option>
               <option value="7200x4800">Wall Print 48×32" (7200 × 4800)</option>
               <option value="9000x6000">Wall Print 60×40" (9000 × 6000)</option>
-              <option value="2400x3600">Portrait 2:3 (2400 × 3600)</option>
+              <option value="2400x3600" selected>Portrait 2:3 (2400 × 3600)</option>
               <option value="4961x3508">A2 Landscape (4961 × 3508)</option>
               <option value="3508x4961">A2 Portrait (3508 × 4961)</option>
             </select>
