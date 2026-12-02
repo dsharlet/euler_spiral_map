@@ -1711,11 +1711,17 @@
      * in the exact local geographic True North direction of the projection.
      */
     function buildOceanCompasses() {
-      const spots = [
-        { name: "East Pacific", lon: -127.5, lat: 7.5 },
-        { name: "South Pacific", lon: -142.5, lat: -52.5 },
-        { name: "Indian Ocean", lon: 67.5, lat: -37.5 }
-      ];
+      const spots = isOblique
+        ? [
+            { name: "East Pacific", lon: -127.5, lat: 7.5 },
+            { name: "South Pacific", lon: -142.5, lat: -52.5 },
+            { name: "Indian Ocean", lon: 67.5, lat: -37.5 }
+          ]
+        : [
+            { name: "North Pacific", lon: -157.5, lat: 37.5 },
+            { name: "South Pacific", lon: -157.5, lat: -37.5 },
+            { name: "Southern Ocean", lon: -157.5, lat: -57.5 }
+          ];
       const compasses = [];
       for (const s of spots) {
         const [oblLon0, oblLat0] = worldToObliqueRad(s.lon * DEG2RAD, s.lat * DEG2RAD);

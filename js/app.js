@@ -1272,11 +1272,56 @@
       $("star-density-val").textContent = `${Math.round(parseFloat($("star-density").value) * 100)}%`;
     };
 
+    const LAYOUT_PRESETS = {
+      landscape: {
+        loops: 3,
+        invertSlope: true,
+        polePreset: "geographic",
+        poleLat: 90,
+        poleLon: 0,
+        centralLon: 90,
+        rotation: 32,
+        mapScale: 1.1,
+        exportSize: "7200x3600"
+      },
+      portrait: {
+        loops: 2,
+        invertSlope: false,
+        polePreset: "ocean-1",
+        poleLat: 10,
+        poleLon: -120,
+        centralLon: -125,
+        rotation: 80,
+        mapScale: 1.1,
+        exportSize: "2400x3600"
+      }
+    };
+
     const POLE_PRESETS = {
-      geographic: { poleLat: 90, poleLon: 0, centralLon: 40, invertSlope: true },
+      geographic: { poleLat: 90, poleLon: 0, centralLon: 90, invertSlope: true },
       "ocean-1": { poleLat: 10, poleLon: -120, centralLon: -125, invertSlope: false },
       "ocean-2": { poleLat: 15, poleLon: 70, centralLon: -60, invertSlope: true }
     };
+
+    const layoutBtns = document.querySelectorAll("#layout-preset-grid .preset-btn");
+    layoutBtns.forEach(btn => {
+      btn.addEventListener("click", () => {
+        const preset = LAYOUT_PRESETS[btn.dataset.layout];
+        if (!preset) return;
+        layoutBtns.forEach(b => b.classList.toggle("active", b === btn));
+        $("loops").value = preset.loops;
+        $("invert-slope").checked = preset.invertSlope;
+        $("pole-preset").value = preset.polePreset;
+        $("pole-lat").value = preset.poleLat;
+        $("pole-lon").value = preset.poleLon;
+        $("central-lon").value = preset.centralLon;
+        $("rotation").value = preset.rotation;
+        $("map-scale").value = preset.mapScale;
+        $("export-size").value = preset.exportSize;
+        syncReadouts();
+        scheduleRender(15);
+      });
+    });
 
     $("pole-preset").addEventListener("change", () => {
       const preset = POLE_PRESETS[$("pole-preset").value];
