@@ -1,6 +1,8 @@
 # Euler Spiral Map Studio
 
-An interactive local web studio for designing low-distortion **Euler spiral (spherical peel)** world map posters and exporting them to print-ready, pure-vector, layered **SVG** (and **PDF**) files.
+An interactive web studio for designing low-distortion **Euler spiral (spherical peel)** world map posters and exporting them to print-ready, pure-vector, layered **SVG** (and **PDF**) files.
+
+**[Launch Euler Spiral Map Studio (Live on GitHub Pages)](https://dsharlet.github.io/euler_spiral_map/)** — runs 100% client-side in your browser with no installation required.
 
 ## Exported Posters
 
